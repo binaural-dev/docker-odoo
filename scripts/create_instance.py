@@ -2,6 +2,7 @@
 import json
 import re
 import secrets
+import shutil
 import string
 import sys
 import os
@@ -46,17 +47,6 @@ def get_suggested_port(used_ports):
     return max(used_ports) + 1 if used_ports else 8069
 
 
-def shares_database_service(data, database_name):
-    """True if any other instance (enabled or not) already uses this Postgres
-    service. Disabled siblings count too: once re-enabled they put the new
-    instance in a shared group, and config_loader's
-    enforce_cron_dbfilter_isolation then refuses build/start for the group."""
-    return any(
-        inst.get("database") == database_name
-        for inst in data.get("instances", {}).values()
-    )
-
-
 def dedicated_role_name(name):
     """Postgres role for the instance. provision-role interpolates it into SQL
     unquoted, so it must be a plain identifier: lowercase alnum + underscores."""
@@ -71,39 +61,38 @@ def generate_db_password(length=24):
 def build_instance_entry(
     data, name, odoo_version, port, database_name, odoo_config, addons_list
 ):
-    """Build the instances.json entry. When the Postgres service is shared,
-    adds the dedicated role (db_user/db_password) and a specific db_filter,
-    which the config validator requires for every cron-enabled instance in a
-    shared group (ir.cron ignores dbfilter, so only a per-instance role
-    actually isolates its databases)."""
-    overwrite = {"addons": addons_list}
-    entry = {
+    """Build the instances.json entry, always with a dedicated role
+    (db_user/db_password) and a specific db_filter. The config validator only
+    requires them once the Postgres service is shared (ir.cron ignores dbfilter,
+    so only a per-instance role actually isolates its databases), but assigning
+    them from the start keeps the first instance of a service from blocking
+    './odoo build' for the whole group when a second one joins it."""
+    role = dedicated_role_name(name)
+    taken = {
+        inst.get("db_user")
+        for inst in data.get("instances", {}).values()
+        if inst.get("database") == database_name
+    }
+    taken.add(data.get("databases", {}).get(database_name, {}).get("user"))
+    if role in taken:
+        raise ValueError(
+            f"El rol '{role}' ya lo usa otra instancia o el servicio "
+            f"'{database_name}'. Elegí otro nombre de instancia."
+        )
+
+    return {
         "enabled": True,
         "odoo_version": odoo_version,
         "external_port": port,
         "database": database_name,
         "odoo_config": odoo_config,
-        "overwrite_odoo_config": overwrite,
+        "overwrite_odoo_config": {
+            "addons": addons_list,
+            "db_filter": f"^{re.escape(name)}",
+        },
+        "db_user": role,
+        "db_password": generate_db_password(),
     }
-
-    if shares_database_service(data, database_name):
-        role = dedicated_role_name(name)
-        taken = {
-            inst.get("db_user")
-            for inst in data.get("instances", {}).values()
-            if inst.get("database") == database_name
-        }
-        taken.add(data.get("databases", {}).get(database_name, {}).get("user"))
-        if role in taken:
-            raise ValueError(
-                f"El rol '{role}' ya lo usa otra instancia o el servicio "
-                f"'{database_name}'. Elegí otro nombre de instancia."
-            )
-        overwrite["db_filter"] = f"^{re.escape(name)}"
-        entry["db_user"] = role
-        entry["db_password"] = generate_db_password()
-
-    return entry
 
 
 # Cada instalación nombra distinto sus odoo_configs, servicios de Postgres y
@@ -174,6 +163,7 @@ def resolve_enterprise_folder(data, odoo_version, base_path=BASE_PATH):
     major = _major(odoo_version)
     for candidate in (
         f"src/enterprise_v{major}",
+        f"src/enterprise_{major}",
         f"src/enterprise-{major}",
         f"src/enterprise{major}",
     ):
@@ -416,7 +406,6 @@ def create_instance(name, repo_url, branch, odoo_version):
                 "❌ Error al clonar el repositorio o sus submódulos. Verifica la URL, permisos de acceso o problemas de conexión."
             )
             print("Limpiando directorio incompleto...")
-            import shutil
 
             if repo_path.exists():
                 shutil.rmtree(repo_path)
@@ -474,7 +463,8 @@ def create_instance(name, repo_url, branch, odoo_version):
     else:
         print(
             f"⚠️  No se encontró carpeta enterprise para {odoo_version} "
-            f"(src/enterprise_v{_major(odoo_version)}, src/enterprise-{_major(odoo_version)}, "
+            f"(src/enterprise_v{_major(odoo_version)}, src/enterprise_{_major(odoo_version)}, "
+            f"src/enterprise-{_major(odoo_version)}, "
             f"src/enterprise); la instancia queda sin enterprise."
         )
 
@@ -516,7 +506,6 @@ def create_instance(name, repo_url, branch, odoo_version):
         print(f"❌ Error: {e}")
         sys.exit(1)
     data["instances"][name] = entry
-    needs_role = "db_user" in entry
 
     with open(INSTANCES_FILE, "w") as f:
         json.dump(data, f, indent=2)
@@ -529,13 +518,24 @@ def create_instance(name, repo_url, branch, odoo_version):
     print(
         f"\n✅ Instancia '{name}' creada exitosamente en instances.json con el puerto {next_port}!"
     )
-    if needs_role:
-        print(
-            f"🔐 El servicio '{database_name}' es compartido: se asignó el rol dedicado "
-            f"'{entry['db_user']}' y db_filter '{entry['overwrite_odoo_config']['db_filter']}'."
-        )
+    print(
+        f"🔐 Se asignó el rol dedicado '{entry['db_user']}' y db_filter "
+        f"'{entry['overwrite_odoo_config']['db_filter']}' en el servicio '{database_name}'."
+    )
 
-    steps = "stop -> build -> provision-role -> start" if needs_role else "stop -> build -> start"
+    steps = "stop -> build -> provision-role -> start"
+    # Sin el CLI de docker, './odoo stop' revienta con un traceback de
+    # FileNotFoundError: mejor decir qué falta y dejar los pasos a mano.
+    if not shutil.which("docker"):
+        manual = ["./odoo build", f"./odoo provision-role {name}", f"./odoo start {name}"]
+        print(
+            "\n⚠️  No se encontró el comando 'docker' en el PATH, así que la "
+            "instancia NO se levantó.\n"
+            "   Instala o inicia Docker (Docker Desktop, OrbStack, colima...) y luego:\n"
+            + "".join(f"     {cmd}\n" for cmd in manual)
+        )
+        sys.exit(1)
+
     print(f"\n🚀 Aplicando cambios automáticamente ({steps})...")
     try:
         print(f"\n>> Ejecutando: ./odoo stop {name}")
@@ -544,7 +544,7 @@ def create_instance(name, repo_url, branch, odoo_version):
         print("\n>> Ejecutando: ./odoo build")
         subprocess.run(["./odoo", "build"], cwd=BASE_PATH, check=True)
 
-        if needs_role and not provision_dedicated_role(
+        if not provision_dedicated_role(
             name, database_name, data["databases"][database_name], entry["db_user"]
         ):
             # Levantarla sin el rol solo deja a Odoo reintentando contra

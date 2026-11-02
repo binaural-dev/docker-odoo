@@ -1,10 +1,10 @@
 """Tests for the instances.json entry built by `./odoo new`
 (scripts/create_instance.py).
 
-A new instance on a Postgres service that other instances already use must
-come out with its own role and db_filter, otherwise config_loader's
-enforce_cron_dbfilter_isolation rejects './odoo build'/'start' for the
-whole group.
+Every new instance comes out with its own role and db_filter, even alone on
+its Postgres service: otherwise, once a second instance joins that service,
+config_loader's enforce_cron_dbfilter_isolation rejects './odoo build'/'start'
+for the whole group because of the first one.
 
 Run with::
 
@@ -80,10 +80,11 @@ class DedicatedRoleNameTests(unittest.TestCase):
 
 
 class BuildInstanceEntryTests(unittest.TestCase):
-    def test_alone_on_service_gets_no_role(self):
+    def test_alone_on_service_still_gets_role_and_filter(self):
         entry = _build(_data())
-        self.assertNotIn("db_user", entry)
-        self.assertNotIn("db_filter", entry["overwrite_odoo_config"])
+        self.assertEqual(entry["db_user"], "app_farmacia_santa_rosa_v19")
+        self.assertEqual(len(entry["db_password"]), 24)
+        self.assertEqual(entry["overwrite_odoo_config"]["db_filter"], r"^farmacia\-santa\-rosa\-v19")
 
     def test_shared_service_gets_role_password_and_filter(self):
         entry = _build(_data({"binaural": SIBLING}))
@@ -93,9 +94,11 @@ class BuildInstanceEntryTests(unittest.TestCase):
         self.assertTrue(re.match(db_filter, "farmacia-santa-rosa-v19"))
         self.assertFalse(re.match(db_filter, "farmaciaXsanta-rosa-v19"))
 
-    def test_disabled_sibling_still_counts_as_shared(self):
-        entry = _build(_data({"binaural": dict(SIBLING, enabled=False)}))
-        self.assertIn("db_user", entry)
+    def test_role_of_service_user_is_rejected(self):
+        data = _data()
+        data["databases"]["v19"]["user"] = "app_farmacia_santa_rosa_v19"
+        with self.assertRaises(ValueError):
+            _build(data)
 
     def test_role_collision_is_rejected(self):
         sibling = dict(SIBLING, db_user="app_farmacia_santa_rosa_v19")
@@ -105,6 +108,13 @@ class BuildInstanceEntryTests(unittest.TestCase):
     def test_generated_entry_passes_config_validation(self):
         data = _data({"binaural": SIBLING})
         data["instances"]["farmacia-santa-rosa-v19"] = _build(data)
+        _validate_config(data)  # must not raise
+        enforce_cron_dbfilter_isolation(data)  # must not raise
+
+    def test_first_instance_does_not_block_a_second_one(self):
+        data = _data()
+        data["instances"]["farmacia-santa-rosa-v19"] = _build(data)
+        data["instances"]["binaural"] = dict(_build(data, name="binaural"), external_port=8154)
         _validate_config(data)  # must not raise
         enforce_cron_dbfilter_isolation(data)  # must not raise
 
