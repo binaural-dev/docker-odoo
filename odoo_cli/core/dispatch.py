@@ -448,7 +448,7 @@ def dispatch(
             cmd.append(args.branch)
         if getattr(args, "version", None):
             cmd.append(args.version)
-        subprocess.run(cmd)
+        return subprocess.run(cmd).returncode
 
     else:
         runner.error(f"Acción desconocida: {args.action!r}")

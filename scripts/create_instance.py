@@ -13,6 +13,9 @@ BASE_PATH = Path(__file__).resolve().parent.parent
 INSTANCES_FILE = BASE_PATH / "instances.json"
 CUSTOM_DIR = BASE_PATH / "src" / "custom"
 
+sys.path.insert(0, str(BASE_PATH / ".resources"))
+from generators.config_loader import _strip_json_comments  # noqa: E402
+
 # El nombre termina en el servicio/contenedor 'odoo-<nombre>' de docker compose y
 # en la carpeta src/custom/<nombre>: tiene que ser un nombre de contenedor valido
 # (un '\' o un espacio colado por el terminal rompia la instancia entera).
@@ -382,7 +385,11 @@ def create_instance(name, repo_url, branch, odoo_version):
         sys.exit(1)
 
     with open(INSTANCES_FILE, "r") as f:
-        data = json.load(f)
+        raw = f.read()
+    # instances.json puede venir de instances.example.jsonc con comentarios //.
+    stripped = _strip_json_comments(raw)
+    had_comments = stripped != raw
+    data = json.loads(stripped)
 
     if name in data.get("instances", {}):
         print(f"Error: La instancia '{name}' ya existe en instances.json.")
@@ -513,6 +520,11 @@ def create_instance(name, repo_url, branch, odoo_version):
 
     with open(INSTANCES_FILE, "w") as f:
         json.dump(data, f, indent=2)
+    if had_comments:
+        print(
+            "⚠️  instances.json tenía comentarios //: se reescribió como JSON "
+            "plano y esos comentarios se perdieron."
+        )
 
     print(
         f"\n✅ Instancia '{name}' creada exitosamente en instances.json con el puerto {next_port}!"

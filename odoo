@@ -751,6 +751,13 @@ def main() -> int:
 
     runner = CliRunner()
 
+    # new: no pasa por load_config/validate_instances. Es el comando que crea
+    # la primera instancia, y _validate_config exige al menos una (o todas
+    # deshabilitadas la dejan vacía tras el filtro). create_instance.py lee
+    # instances.json por su cuenta y solo necesita odoo_configs/databases.
+    if args.action == "new":
+        return dispatch(runner, args, {}, BASE_PATH)
+
     # The dispatch tree loads the config (which exits if instances.json
     # is missing) and validates it (which exits on duplicate ports /
     # missing databases). Both are runner-aware: errors go through
