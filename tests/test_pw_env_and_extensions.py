@@ -6,6 +6,10 @@
 * Odoo 19 failed with ``type "vector" does not exist`` on instances with a
   dedicated (NOSUPERUSER) role: pgvector is not a trusted extension, so
   ``provision-role`` now creates it as the bootstrap superuser.
+* Isolating an instance whose database already existed left its tables
+  owned by the shared service role: ``ALTER DATABASE ... OWNER`` doesn't
+  touch the objects inside, so the dedicated role couldn't load the
+  registry. ``provision-role`` now transfers the public schema objects.
 
 Run with::
 
@@ -82,6 +86,42 @@ class EnsureUntrustedExtensionsTest(unittest.TestCase):
         executed, runner = self._run(_Proc(1, "", "boom"))
         self.assertEqual(executed, [])
         self.assertTrue(any(level == "warn" and "boom" in m for level, m in runner.messages))
+
+
+class TransferPublicObjectsTest(unittest.TestCase):
+    def test_transfers_in_the_instance_database_without_reassign(self):
+        executed = []
+        with patch.object(postgres, "_pg_exec",
+                          side_effect=lambda *a, **k: executed.append((a[4], a[5]))):
+            postgres._transfer_public_objects(
+                FakeRunner(), "db-v19", "boot", "pw", "acme", "app_acme"
+            )
+        self.assertEqual(len(executed), 1)
+        db, sql = executed[0]
+        self.assertEqual(db, "acme")
+        self.assertIn("OWNER TO app_acme", sql)
+        self.assertIn("ALTER SCHEMA public OWNER TO app_acme", sql)
+        # REASSIGN OWNED cambia el dueño de bases de todo el cluster.
+        self.assertNotIn("REASSIGN", sql.upper())
+
+    def test_provision_role_sql_transfers_each_matching_database(self):
+        transferred = []
+        target = {
+            "db_container": "db-v19", "bootstrap_user": "boot",
+            "bootstrap_password": "pw", "db_user": "app_acme",
+            "db_password": "secret", "db_filter": "^acme",
+        }
+        with patch.object(postgres, "_container_id", return_value="cid"), \
+                patch.object(postgres.subprocess, "run",
+                             return_value=_Proc(0, "acme\nacme_test\n")), \
+                patch.object(postgres, "_pg_exec"), \
+                patch.object(postgres, "_ensure_untrusted_extensions"), \
+                patch.object(postgres, "_transfer_public_objects",
+                             side_effect=lambda *a: transferred.append((a[4], a[5]))):
+            postgres.provision_role_sql(FakeRunner(), target)
+        self.assertEqual(
+            transferred, [("acme", "app_acme"), ("acme_test", "app_acme")]
+        )
 
 
 if __name__ == "__main__":

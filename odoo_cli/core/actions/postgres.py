@@ -403,11 +403,82 @@ def provision_role_sql(runner: "Runner", target: dict) -> list[str]:
                  f'REVOKE CONNECT ON DATABASE "{db}" FROM PUBLIC;')
         _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, "postgres",
                  f'GRANT CONNECT ON DATABASE "{db}" TO {db_user};')
+        _transfer_public_objects(
+            runner, db_container, bootstrap_user, bootstrap_password, db, db_user
+        )
         _ensure_untrusted_extensions(
             runner, db_container, bootstrap_user, bootstrap_password, db
         )
 
     return matching
+
+
+# ALTER DATABASE ... OWNER no toca los objetos de adentro: una base que ya
+# existía antes de aislar su instancia (creada con el rol compartido del
+# servicio) sigue con sus tablas a nombre de ese rol, y el rol dedicado no
+# puede usarlas -- Odoo falla al cargar el registry. Se pasan objeto por
+# objeto (nunca REASSIGN OWNED, ver provision_role_sql) solo en el schema
+# public y sin tocar lo que pertenece a una extensión. Las tablas van primero:
+# ALTER TABLE arrastra sus índices y las secuencias que le pertenecen.
+_TRANSFER_PUBLIC_OBJECTS_SQL = """
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT c.oid::regclass AS n, c.relkind FROM pg_class c
+           JOIN pg_namespace s ON s.oid = c.relnamespace
+           WHERE s.nspname = 'public' AND c.relowner <> '{role}'::regrole
+             AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                             WHERE d.objid = c.oid AND d.deptype = 'e') LOOP
+    EXECUTE format('ALTER %s %s OWNER TO {role}',
+      CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+                     WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, r.n);
+  END LOOP;
+  FOR r IN SELECT c.oid::regclass AS n FROM pg_class c
+           JOIN pg_namespace s ON s.oid = c.relnamespace
+           WHERE s.nspname = 'public' AND c.relowner <> '{role}'::regrole
+             AND c.relkind = 'S'
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                             WHERE d.objid = c.oid AND d.deptype = 'e') LOOP
+    EXECUTE format('ALTER SEQUENCE %s OWNER TO {role}', r.n);
+  END LOOP;
+  FOR r IN SELECT p.oid::regprocedure AS n, p.prokind FROM pg_proc p
+           JOIN pg_namespace s ON s.oid = p.pronamespace
+           WHERE s.nspname = 'public' AND p.proowner <> '{role}'::regrole
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                             WHERE d.objid = p.oid AND d.deptype = 'e') LOOP
+    EXECUTE format('ALTER %s %s OWNER TO {role}',
+      CASE r.prokind WHEN 'p' THEN 'PROCEDURE' WHEN 'a' THEN 'AGGREGATE'
+                     ELSE 'FUNCTION' END, r.n);
+  END LOOP;
+  FOR r IN SELECT t.oid::regtype AS n FROM pg_type t
+           JOIN pg_namespace s ON s.oid = t.typnamespace
+           WHERE s.nspname = 'public' AND t.typowner <> '{role}'::regrole
+             AND (t.typtype IN ('e', 'd')
+                  OR (t.typtype = 'c' AND (SELECT relkind FROM pg_class
+                                           WHERE oid = t.typrelid) = 'c'))
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                             WHERE d.objid = t.oid AND d.deptype = 'e') LOOP
+    EXECUTE format('ALTER TYPE %s OWNER TO {role}', r.n);
+  END LOOP;
+  IF (SELECT nspowner FROM pg_namespace WHERE nspname = 'public')
+     <> '{role}'::regrole THEN
+    ALTER SCHEMA public OWNER TO {role};
+  END IF;
+END $$;
+"""
+
+
+def _transfer_public_objects(
+    runner: "Runner", db_container: str, bootstrap_user: str,
+    bootstrap_password: str, db: str, db_user: str,
+) -> None:
+    """Pasa a ``db_user`` los objetos del schema public de ``db`` que sean de
+    otro rol (ver _TRANSFER_PUBLIC_OBJECTS_SQL). Idempotente: en una base que
+    ya es del rol no cambia nada. Requiere el bootstrap logueable."""
+    runner.info(f"    → Pasando a '{db_user}' los objetos de {db} que son de otro rol")
+    _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, db,
+             _TRANSFER_PUBLIC_OBJECTS_SQL.format(role=db_user))
 
 
 # Extensiones que Odoo necesita y que Postgres NO marca como trusted: un
