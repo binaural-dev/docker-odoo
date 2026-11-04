@@ -278,6 +278,13 @@ def _odoo_service(inst_name, inst_conf, odoo_conf, db_name, db_conf, dockerfile,
         f"      DB_MAXCONN: {odoo_conf.get('db_maxconn', 200)}",
     ]
 
+    # Odoo solo colorea el log si stderr es una TTY, y ni el proceso del
+    # contenedor ('./odoo logs') ni 'exec -T' ('./odoo update') la tienen.
+    # ODOO_PY_COLORS fuerza el ColoredFormatter. En producción no: los
+    # códigos ANSI ensucian el log que leen otras herramientas.
+    if not is_production_instance(inst_conf):
+        lines.append("      ODOO_PY_COLORS: \"1\"")
+
     # INSTANCE_ADDONS: used by the modified 400-auto-detect-addons entrypoint
     if addons_str:
         lines.append(f"      INSTANCE_ADDONS: \"{addons_str}\"")

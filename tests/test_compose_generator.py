@@ -157,6 +157,29 @@ class DevModeCommandFlagTest(unittest.TestCase):
         )
 
 
+class OdooLogColorsTest(unittest.TestCase):
+    """ODOO_PY_COLORS colorea './odoo logs'/'update' (sin TTY), salvo en producción."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="test_compose_colors_")
+        self.dockerfile_map = {"17.0": ".resources/17.Dockerfile"}
+
+    def _generate(self, config):
+        path = generate_compose(self.tmpdir, config, self.dockerfile_map)
+        with open(path) as f:
+            return f.read()
+
+    def test_colors_enabled_by_default(self):
+        content = self._generate(_sample_config())
+        self.assertIn('      ODOO_PY_COLORS: "1"', content)
+
+    def test_colors_disabled_on_production_instance(self):
+        config = _sample_config()
+        config["instances"]["acme"]["production"] = True
+        content = self._generate(config)
+        self.assertNotIn("ODOO_PY_COLORS", content)
+
+
 class NginxGeneratorServiceNameTest(unittest.TestCase):
     """nginx must proxy to service names, not the removed container_name."""
 
