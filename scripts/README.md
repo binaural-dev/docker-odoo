@@ -183,22 +183,24 @@ Cuenta usuarios activos en cada base de datos Odoo según la tabla
 
 ## `odoo_backup` — Backup de DB + filestore en ZIP
 
-Genera dump SQL + filestore y los empaqueta en un ZIP. Valida
-compatibilidad de versiones de pg_dump y puede instalar el cliente
-correcto automáticamente.
+Genera dump SQL + filestore y los empaqueta en un ZIP. También como
+`./odoo backup`.
 
 ```sh
-./scripts/odoo_backup backup <instancia> \
-  --target-pg-major <major> \
-  [-d <base>] [-p <path>] \
-  [--pg-dump-bin <bin>] \
+./odoo backup [instancia] [-d <base>] [-p <path>] \
+  [--target-pg-major <major>] [--pg-dump-bin <bin>] \
   [--no-fs] [--no-cleanup] [--verbose] [--yes]
 ```
 
-- Sin `-d`: lista bases disponibles para elegir interactivamente.
+- Sin instancia ni `-d`: las elige de una lista.
+- El dump corre dentro del contenedor de Postgres de la instancia, así que
+  `pg_dump` siempre es la versión del servidor: no se instala nada.
+- `--target-pg-major` (opcional): versión donde se va a restaurar. Si es
+  menor que la del servidor se corta antes de tocar nada (un dump nunca se
+  hace con un `pg_dump` más viejo: restaurá en esa versión o superior).
+- `--pg-dump-bin`: solo para un Postgres externo (`create_container:
+  false`), donde el dump corre en el contenedor de Odoo.
 - `--yes`: salta confirmaciones de limpieza (útil en CI/cron).
-- `--target-pg-major`: ej. `16`, `17`. Si pg_dump no coincide, intenta
-  instalar `postgresql-client-{major}` dentro del contenedor.
 
 ---
 

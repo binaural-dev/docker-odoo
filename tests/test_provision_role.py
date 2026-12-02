@@ -334,6 +334,35 @@ class ProvisionRoleSqlQuotingTest(unittest.TestCase):
         self.assertIn("datname ~ '^it''s'", listing_sql)
 
 
+    def test_role_names_keep_their_capitals(self):
+        """A bootstrap role with capitals (POSTGRES_USER keeps them) used to
+        be folded to lowercase and fail with 'role ... does not exist'."""
+        target = {
+            "db_container": "db-v19",
+            "bootstrap_user": "AbC123",
+            "bootstrap_password": "x",
+            "db_user": "app_x",
+            "db_password": "y",
+            "db_filter": "^x$",
+        }
+        statements = []
+
+        def fake_pg_exec(runner, container, user, password, dbname, sql, check=True):
+            statements.append(sql)
+
+        class _Listed:
+            stdout = "x\n"
+
+        with patch.object(postgres, "_pg_exec", fake_pg_exec), \
+                patch.object(postgres, "_container_id", lambda name: name), \
+                patch.object(postgres.subprocess, "run", return_value=_Listed()):
+            provision_role_sql(FakeRunner(), target)
+
+        self.assertIn('GRANT "AbC123" TO "app_x";', statements)
+        self.assertIn('ALTER DATABASE "x" OWNER TO "app_x";', statements)
+        self.assertFalse(any(re.search(r"(?<!\")AbC123", sql) for sql in statements))
+
+
 class LauncherFlagTest(unittest.TestCase):
     """Instances and flags must reach the action from the real CLI."""
 

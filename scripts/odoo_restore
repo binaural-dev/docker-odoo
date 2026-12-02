@@ -805,7 +805,7 @@ class DatabaseRestoreManager:
             self.bootstrap_user,
             self.bootstrap_password,
             "postgres",
-            f"ALTER ROLE {self.bootstrap_user} NOLOGIN;",
+            f'ALTER ROLE "{self.bootstrap_user}" NOLOGIN;',
             check=False,
         )
         self._broke_bootstrap_glass = False
