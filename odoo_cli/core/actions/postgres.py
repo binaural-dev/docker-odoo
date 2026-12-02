@@ -288,14 +288,21 @@ def print_db_filter_audit(runner: "Runner", findings: list[dict]) -> None:
 # ============================================================
 
 
-# Unquoted Postgres identifier: the role name is interpolated into SQL as-is,
-# so anything outside this set must be rejected, not escaped.
+# Role names are quoted with _sql_ident(); this still rejects anything that
+# isn't a plain identifier before it gets that far.
 _ROLE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 
 
 def _sql_literal(value: str) -> str:
     """Quote ``value`` as a standard SQL string literal (``'`` doubled)."""
     return "'" + value.replace("'", "''") + "'"
+
+
+def _sql_ident(name: str) -> str:
+    """Quote a role name as a SQL identifier. Unquoted, Postgres folds it to
+    lowercase, so a bootstrap role with capitals (POSTGRES_USER keeps them)
+    is "does not exist"."""
+    return '"' + name.replace('"', '""') + '"'
 
 
 def _provision_problems(config: dict, instance: str) -> tuple[list[str], bool]:
@@ -542,14 +549,14 @@ def provision_role_sql(runner: "Runner", target: dict) -> list[str]:
     runner.info(f"\n→ Creando/actualizando rol '{db_user}'...")
     _pg_exec(
         runner, db_container, bootstrap_user, bootstrap_password, "postgres",
-        f"CREATE ROLE {db_user} LOGIN CREATEDB NOSUPERUSER NOCREATEROLE "
+        f"CREATE ROLE {_sql_ident(db_user)} LOGIN CREATEDB NOSUPERUSER NOCREATEROLE "
         f"NOREPLICATION PASSWORD {_sql_literal(db_password)};",
         check=False,
     )
     _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, "postgres",
-             f"ALTER ROLE {db_user} WITH PASSWORD {_sql_literal(db_password)};")
+             f"ALTER ROLE {_sql_ident(db_user)} WITH PASSWORD {_sql_literal(db_password)};")
     _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, "postgres",
-             f"GRANT {bootstrap_user} TO {db_user};")
+             f"GRANT {_sql_ident(bootstrap_user)} TO {_sql_ident(db_user)};")
 
     list_result = subprocess.run(
         ["docker", "exec", "-e", f"PGPASSWORD={bootstrap_password}", _container_id(db_container),
@@ -567,11 +574,11 @@ def provision_role_sql(runner: "Runner", target: dict) -> list[str]:
     for db in matching:
         runner.info(f"  - {db}")
         _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, "postgres",
-                 f'ALTER DATABASE "{db}" OWNER TO {db_user};')
+                 f'ALTER DATABASE {_sql_ident(db)} OWNER TO {_sql_ident(db_user)};')
         _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, "postgres",
-                 f'REVOKE CONNECT ON DATABASE "{db}" FROM PUBLIC;')
+                 f'REVOKE CONNECT ON DATABASE {_sql_ident(db)} FROM PUBLIC;')
         _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, "postgres",
-                 f'GRANT CONNECT ON DATABASE "{db}" TO {db_user};')
+                 f'GRANT CONNECT ON DATABASE {_sql_ident(db)} TO {_sql_ident(db_user)};')
 
     return matching
 
@@ -695,7 +702,7 @@ def provision_instances_grouped(
             provision_role_sql(runner, t)
 
         _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, "postgres",
-                 f"ALTER ROLE {bootstrap_user} NOLOGIN;")
+                 f"ALTER ROLE {_sql_ident(bootstrap_user)} NOLOGIN;")
         runner.info(
             f"\n✅ Servicio {db_container} listo, bootstrap de nuevo en NOLOGIN."
         )
@@ -925,7 +932,7 @@ def _relock_bootstrap(
     )
     _pg_exec(
         runner, db_container, bootstrap_user, bootstrap_password, "postgres",
-        f"ALTER ROLE {bootstrap_user} NOLOGIN;", check=False,
+        f"ALTER ROLE {_sql_ident(bootstrap_user)} NOLOGIN;", check=False,
     )
 
 
