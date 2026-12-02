@@ -49,7 +49,8 @@ class DumpManager:
         self.db_name = db_name
         self.db_user = db_user
         self.db_host = db_host
-        self.db_port = db_port
+        # shlex.quote() only takes str; get_db_internal_port() returns an int.
+        self.db_port = str(db_port)
         self.dump_path = dump_path
         self.dump_folder = os.path.dirname(dump_path)
         self.copy_to_local_path = copy_to_local_path
