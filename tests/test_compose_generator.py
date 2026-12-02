@@ -169,6 +169,24 @@ class DevModeCommandFlagTest(unittest.TestCase):
         )
 
 
+class NoEnabledInstancesTest(unittest.TestCase):
+    """Every instance disabled (e.g. after a temporary coverage run) must
+    still produce a file docker compose accepts."""
+
+    def test_no_empty_volumes_section(self):
+        config = _sample_config()
+        config["instances"] = {}
+        config["pgadmin"] = {"enabled": False}
+        path = generate_compose(
+            tempfile.mkdtemp(prefix="test_compose_empty_"), config,
+            {"17.0": ".resources/17.Dockerfile"},
+        )
+        with open(path) as f:
+            lines = f.read().splitlines()
+        self.assertNotIn("volumes:", lines)
+        self.assertIn("services:", lines)
+
+
 class NginxGeneratorServiceNameTest(unittest.TestCase):
     """nginx must proxy to service names, not the removed container_name."""
 
