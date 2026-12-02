@@ -41,11 +41,17 @@ class DumpManager:
         db_port,
         copy_to_local_path,
         linux_dump_user,
-        target_pg_major,
         pg_dump_bin="pg_dump",
         overwrite_existing=False,
+        db_service=None,
+        db_password=None,
     ):
         self.container = container_name
+        # Compose service of a Postgres managed by docker-odoo. When set, the
+        # dump runs inside it: its pg_dump is the server's own version, so
+        # nothing has to be checked or installed.
+        self.db_service = db_service
+        self.db_password = db_password
         self.db_name = db_name
         self.db_user = db_user
         self.db_host = db_host
@@ -56,144 +62,7 @@ class DumpManager:
         self.copy_to_local_path = copy_to_local_path
         self.overwrite_existing = overwrite_existing
         self.linux_dump_user = linux_dump_user  # Para crear y eliminar con este usuario. Asi evitamos eliminar archivos importantes.
-        self.target_pg_major = str(target_pg_major)
         self.pg_dump_bin = pg_dump_bin
-
-    def _get_pg_dump_major_in_container(self, pg_dump_bin=None):
-        pg_dump_bin = pg_dump_bin or self.pg_dump_bin
-
-        cmd = [
-            "docker",
-            "compose",
-            "-f",
-            COMPOSE_FILE,
-            "exec",
-            "-T",
-            "-u",
-            self.linux_dump_user,
-            self.container,
-            pg_dump_bin,
-            "--version",
-        ]
-
-        result = subprocess.run(cmd, capture_output=True, text=True)
-
-        if result.returncode != 0:
-            stderr = (result.stderr or "").strip()
-            raise RuntimeError(
-                "No se pudo ejecutar el binario de pg_dump configurado "
-                f"('{pg_dump_bin}') dentro del contenedor {self.container}. "
-                f"Detalle: {stderr or 'sin detalle'}"
-            )
-
-        version_output = (result.stdout or "").strip()
-
-        version_match = re.search(r"PostgreSQL\)\s+(\d+)", version_output)
-        if not version_match:
-            version_match = re.search(r"(\d+)", version_output)
-
-        if not version_match:
-            raise RuntimeError(
-                "No se pudo interpretar la versión de pg_dump a partir de la salida: "
-                f"'{version_output}'"
-            )
-
-        return str(int(version_match.group(1)))
-
-    def _ensure_target_pg_dump_client(self):
-        target_bin = f"/usr/lib/postgresql/{self.target_pg_major}/bin/pg_dump"
-        package_name = f"postgresql-client-{self.target_pg_major}"
-
-        print(
-            "Intentando remediación automática de cliente PostgreSQL para backup:\n"
-            f"- Major requerida: {self.target_pg_major}\n"
-            f"- Paquete objetivo: {package_name}\n"
-            f"- Binario objetivo: {target_bin}"
-        )
-
-        verify_cmd = [
-            "docker",
-            "compose",
-            "-f",
-            COMPOSE_FILE,
-            "exec",
-            "-T",
-            self.container,
-            "bash",
-            "-lc",
-            f"[ -x '{target_bin}' ] && '{target_bin}' --version",
-        ]
-
-        verify_result = subprocess.run(verify_cmd, capture_output=True, text=True)
-
-        if verify_result.returncode != 0:
-            print(
-                "\n*** WARNING: Se instalará software dentro del contenedor de producción ***\n"
-                f"  Paquete: {package_name}\n"
-                f"  Contenedor: {self.container}\n"
-                "  Esto requiere acceso a internet desde el contenedor y permisos root.\n"
-            )
-            install_cmd = [
-                "docker",
-                "compose",
-                "-f",
-                COMPOSE_FILE,
-                "exec",
-                "-T",
-                "-u",
-                "root",
-                self.container,
-                "bash",
-                "-lc",
-                "apt-get update && "
-                "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "
-                f"{package_name}",
-            ]
-
-            try:
-                install_result = subprocess.run(install_cmd, capture_output=True, text=True)
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Error al ejecutar apt-get install {package_name} en {self.container}: {exc}\n"
-                    f"Sugerencia: instalá manualmente con:\n"
-                    f"  docker compose -f {COMPOSE_FILE} exec -u root {self.container} apt-get install -y {package_name}"
-                ) from exc
-
-            if install_result.returncode != 0:
-                stderr = (install_result.stderr or "").strip()
-                print(f"*** ERROR: Falló la instalación de {package_name} ***\n  Detalle: {stderr}")
-                raise RuntimeError(
-                    f"Falló la instalación de {package_name} dentro del contenedor {self.container}.\n"
-                    f"Sugerencia: instalá manualmente con:\n"
-                    f"  docker compose -f {COMPOSE_FILE} exec -u root {self.container} apt-get install -y {package_name}"
-                )
-
-        detected_major = self._get_pg_dump_major_in_container(pg_dump_bin=target_bin)
-        if detected_major != self.target_pg_major:
-            raise RuntimeError(
-                "Falló la remediación automática del cliente pg_dump.\n"
-                f"- Major esperada: {self.target_pg_major}\n"
-                f"- Major detectada en {target_bin}: {detected_major}\n"
-                "Prueba forzar manualmente --pg-dump-bin con un binario compatible."
-            )
-
-        self.pg_dump_bin = target_bin
-        print(
-            "✔ Remediación automática completada. "
-            f"Se usará pg_dump en: {self.pg_dump_bin}"
-        )
-
-    def _validate_pg_dump_major_compatibility(self):
-        pg_dump_major = self._get_pg_dump_major_in_container()
-
-        if pg_dump_major != self.target_pg_major:
-            print(
-                "Incompatibilidad detectada entre pg_dump y major destino.\n"
-                f"- pg_dump detectado en {self.pg_dump_bin}: major {pg_dump_major}\n"
-                f"- major destino esperada: {self.target_pg_major}\n"
-                "Se intentará instalar/verificar automáticamente el cliente requerido."
-            )
-            self._ensure_target_pg_dump_client()
 
     def _create_dump_user(self):
         print(
@@ -264,10 +133,45 @@ class DumpManager:
             check=True,
         )
 
-    def generate_dump(self):
-        self._create_dump_user()
-        self._validate_pg_dump_major_compatibility()
+    def _dump_from_db_service(self):
+        """Stream pg_dump from the Postgres container straight to the local
+        file: same major as the server by construction."""
+        if os.path.exists(self.copy_to_local_path) and not self.overwrite_existing:
+            raise FileExistsError(
+                f"El archivo local {self.copy_to_local_path} ya existe. Debe ser eliminado o especificar otro path local."
+            )
+        os.makedirs(os.path.dirname(self.copy_to_local_path), exist_ok=True)
 
+        cmd = [
+            "docker", "compose", "-f", COMPOSE_FILE, "exec", "-T",
+            "-e", "PGPASSWORD", self.db_service,
+            "pg_dump", "-U", self.db_user, "-F", "p", "-d", self.db_name, "-b",
+        ]
+        print(f"Generando dump.sql desde el contenedor de Postgres {self.db_service}")
+        with open(self.copy_to_local_path, "wb") as out:
+            result = subprocess.run(
+                cmd,
+                stdout=out,
+                stderr=subprocess.PIPE,
+                env={**os.environ, "PGPASSWORD": self.db_password or ""},
+            )
+        if result.returncode != 0:
+            os.remove(self.copy_to_local_path)
+            detail = result.stderr.decode(errors="replace").strip()
+            raise RuntimeError(
+                f"pg_dump falló en {self.db_service}: {detail or f'código {result.returncode}'}"
+            )
+        return self.copy_to_local_path
+
+    def generate_dump(self):
+        if self.db_service:
+            return self._dump_from_db_service()
+
+        # External Postgres: there is no container of it to run pg_dump in,
+        # so it runs in the Odoo one. If that pg_dump is older than the
+        # server it refuses with "server version mismatch", which is the
+        # message to act on; nothing is installed automatically.
+        self._create_dump_user()
         self.create_dump_folder()
 
         print("Generando dump de la base de datos...")
@@ -316,6 +220,10 @@ class DumpManager:
         return self.dump_path
 
     def copy_dump_to_local(self):
+        if self.db_service:
+            # Already written locally by _dump_from_db_service().
+            return
+
         print(
             f"Copiando dump.sql desde el contenedor {self.container} a local path {self.copy_to_local_path}"
         )
@@ -657,15 +565,17 @@ class OdooBackupOrchestrator:
         backup_local_path,
         db_container_dump_path,
         linux_dump_user,
-        target_pg_major,
         pg_dump_bin="pg_dump",
         container_filestore_path=None,
         cleanup_enabled=True,
         overwrite_existing=False,
         verbose=True,
         non_interactive=False,
+        db_service=None,
+        db_password=None,
     ):
         self.verbose = verbose
+        self.db_service = db_service
 
         self.backup_local_path = backup_local_path
         self.container = container_name
@@ -707,13 +617,15 @@ class OdooBackupOrchestrator:
             db_port=db_port,
             overwrite_existing=self.overwrite_existing,
             linux_dump_user=self.linux_dump_user,
-            target_pg_major=target_pg_major,
             pg_dump_bin=pg_dump_bin,
+            db_service=db_service,
+            db_password=db_password,
         )
 
         self.cleanup_manager = CleanupManager(
             container_name=self.container,
-            container_paths_to_cleanup=[self.db_container_dump_path],
+            # Dumping from the Postgres container leaves nothing in Odoo's.
+            container_paths_to_cleanup=[] if db_service else [self.db_container_dump_path],
             local_paths_to_cleanup=[
                 self.tmp_backup_folder_local_path,
                 # self.db_copy_to_local_path,
@@ -771,7 +683,8 @@ class OdooBackupOrchestrator:
 
     def _cleanup_database_dump(self):
         self.cleanup_manager.cleanup_local_path(self.db_copy_to_local_path)
-        self.cleanup_manager.cleanup_container_path(self.db_container_dump_path)
+        if not self.db_service:
+            self.cleanup_manager.cleanup_container_path(self.db_container_dump_path)
 
     def _cleanup_filestore(self):
         self.cleanup_manager.cleanup_local_path(self.local_filestore_path)
@@ -909,6 +822,18 @@ def choose_database(db_list):
         print("Selección inválida. Intente nuevamente.")
 
 
+def target_major_problem(target, server):
+    """Why a dump for Postgres ``target`` can't be made from ``server``, or
+    None. A dump is never made with an older pg_dump: it can't read a newer
+    server, and the fix is restoring on the same major or newer."""
+    if target is None or server is None or int(target) >= int(server):
+        return None
+    return (
+        f"El servidor es PostgreSQL {server}: no se respalda con una versión "
+        f"más vieja ({target}). Restaurá en PostgreSQL {server} o superior."
+    )
+
+
 def normalize_pg_major(value):
     normalized = str(value).strip()
 
@@ -930,12 +855,13 @@ def backup(
     db_host,
     db_port,
     backup_path,
-    target_pg_major,
     pg_dump_bin="pg_dump",
     with_filestore=True,
     cleanup=True,
     verbose=True,
     non_interactive=False,
+    db_service=None,
+    db_password=None,
 ):
     odoo_backup_orchestrator = OdooBackupOrchestrator(
         container_name=container_name,
@@ -951,10 +877,11 @@ def backup(
         cleanup_enabled=cleanup,
         overwrite_existing=True,
         linux_dump_user="dump_user",
-        target_pg_major=target_pg_major,
         pg_dump_bin=pg_dump_bin,
         verbose=verbose,
         non_interactive=non_interactive,
+        db_service=db_service,
+        db_password=db_password,
     )
 
     odoo_backup_orchestrator.run_backup()
@@ -973,7 +900,8 @@ def main():
 
     backup_parser.add_argument(
         "instance",
-        help="Nombre de la instancia de Odoo",
+        nargs="?",
+        help="Nombre de la instancia de Odoo (sin ella, se elige de una lista)",
     )
 
     backup_parser.add_argument(
@@ -998,8 +926,13 @@ def main():
 
     backup_parser.add_argument(
         "--target-pg-major",
-        required=True,
-        help="Major de PostgreSQL destino para validar compatibilidad del dump (ej: 16, 17)",
+        required=False,
+        default=None,
+        help=(
+            "Opcional. Major de PostgreSQL donde se va a restaurar; si es menor "
+            "que la del servidor, se corta antes de tocar nada. El dump siempre "
+            "sale con la versión del servidor."
+        ),
     )
 
     backup_parser.add_argument(
@@ -1007,9 +940,9 @@ def main():
         required=False,
         default="pg_dump",
         help=(
-            "Binario pg_dump dentro del contenedor (default: pg_dump). "
-            "Si la major no coincide con --target-pg-major, se intentará remediación automática "
-            "con /usr/lib/postgresql/{major}/bin/pg_dump."
+            "Binario pg_dump dentro del contenedor de Odoo (default: pg_dump). "
+            "Solo se usa con un Postgres externo; con uno de docker-odoo el "
+            "dump corre en su propio contenedor."
         ),
     )
 
@@ -1042,6 +975,24 @@ def main():
 
     config = load_config(BASE_PATH)
     instance = args.instance
+    if not instance:
+        instances = sorted(config["instances"])
+        if not instances:
+            print("No hay instancias habilitadas en instances.json.")
+            sys.exit(1)
+        if len(instances) == 1:
+            instance = instances[0]
+            print(f"Instancia: {instance} (la única habilitada)")
+        else:
+            print("\nInstancias habilitadas:\n")
+            for i, name in enumerate(instances, start=1):
+                print(f"{i}. {name}")
+            while True:
+                choice = input("\nSeleccione el número de la instancia: ").strip()
+                if choice.isdigit() and 1 <= int(choice) <= len(instances):
+                    instance = instances[int(choice) - 1]
+                    break
+                print("Selección inválida. Intente nuevamente.")
 
     if instance not in config["instances"]:
         print(f"Error: instancia '{instance}' no existe")
@@ -1056,6 +1007,20 @@ def main():
     db_user, db_password = resolve_instance_db_creds(inst_conf, db_conf)
     db_port = get_db_internal_port(db_conf)
     container_name = f"odoo-{instance}"
+    managed = db_conf.get("create_container", True)
+    db_service = db_host if managed else None
+
+    server_major = db_conf.get("postgres_version")
+    if args.target_pg_major is not None:
+        try:
+            target = normalize_pg_major(args.target_pg_major)
+        except ValueError as error:
+            print(f"\nError de validación de argumentos:\n- {error}\n")
+            sys.exit(1)
+        problem = target_major_problem(target, server_major)
+        if problem:
+            print(f"\n❌ {problem}\n")
+            sys.exit(1)
 
     # Si no se pasa -d, listar y elegir
     if not args.d:
@@ -1075,15 +1040,6 @@ def main():
         print(f"\nBase de datos seleccionada: {chosen_db}")
         args.d = chosen_db
 
-    try:
-        target_pg_major = normalize_pg_major(args.target_pg_major)
-    except ValueError as error:
-        print(
-            "\nError de validación de argumentos:\n"
-            f"- {error}\n"
-        )
-        sys.exit(1)
-
     pg_dump_bin = args.pg_dump_bin.strip()
     if not pg_dump_bin:
         print(
@@ -1099,12 +1055,13 @@ def main():
         db_host=db_host,
         db_port=db_port,
         backup_path=args.p,
-        target_pg_major=target_pg_major,
         pg_dump_bin=pg_dump_bin,
         with_filestore=not args.no_fs,
         cleanup=not args.no_cleanup,
         verbose=args.verbose,
         non_interactive=args.yes,
+        db_service=db_service,
+        db_password=db_password,
     )
 
 

@@ -83,7 +83,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "  Git / submódulos    sync, update-tags, update-tags-bulk, "
             "submodule-status\n"
             "  Cobertura de tests  coverage-status, coverage\n"
-            "  Postgres / roles    provision-role, psql remove, restore\n"
+            "  Postgres / roles    provision-role, psql remove, backup, restore\n"
             "  Config / infra      new, config, hosts, enable, disable, "
             "validate-instances, tui, apk, agent\n"
             "\n"
@@ -720,6 +720,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Genera el APK/AAB de la app (TWA) en un contenedor (toolchain en .resources/apk)",
     )
 
+    # backup: passthrough directo a scripts/odoo_backup antes de argparse
+    # (en main()). El subparser solo queda para listar el comando en el help.
+    subparsers.add_parser(
+        "backup",
+        help="Respalda base de datos + filestore en un ZIP con la versión de "
+             "Postgres del servidor. Uso: ./odoo backup [instancia] [-d <db>] "
+             "(sin argumentos pregunta; ver ./odoo backup --help)",
+    )
+
     # restore: passthrough directo a scripts/odoo_restore antes de argparse
     # (en main()). El subparser solo queda para listar el comando en el help.
     subparsers.add_parser(
@@ -779,6 +788,13 @@ def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "apk":
         return subprocess.run(
             [os.path.join(BASE_PATH, "scripts", "odoo-apk"), *sys.argv[2:]]
+        ).returncode
+
+    # backup: idem — scripts/odoo_backup tiene su propio argparse con el
+    # subcomando "backup", así que se reenvía sys.argv[1:] tal cual.
+    if len(sys.argv) > 1 and sys.argv[1] == "backup":
+        return subprocess.run(
+            [os.path.join(BASE_PATH, "scripts", "odoo_backup"), *sys.argv[1:]]
         ).returncode
 
     # restore: idem — scripts/odoo_restore tiene su propio argparse (con su
