@@ -49,6 +49,17 @@ set -euo pipefail
 # Repos cuyo dueño es otro usuario (corriendo como root) no deben frenar git.
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
 
+# Una sola conexión SSH a GitHub para todo el script: hay redes (o el propio
+# GitHub) que cortan ráfagas de conexiones nuevas, y clonar con submódulos
+# abre muchas seguidas.
+SSH_CTL_DIR="$(mktemp -d /tmp/sb.XXXXXX)"  # corto: los sockets admiten ~104 caracteres
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o ControlMaster=auto -o ControlPath=$SSH_CTL_DIR/%C -o ControlPersist=600 -o ServerAliveInterval=30"
+cleanup_ssh() {
+  ssh -o ControlPath="$SSH_CTL_DIR/%C" -O exit git@github.com >/dev/null 2>&1 || true
+  rm -rf "$SSH_CTL_DIR"
+}
+trap cleanup_ssh EXIT
+
 ROOT="$PWD"
 ENV_SEL="all"
 REPOS=()
@@ -70,6 +81,35 @@ die() {
   [ -n "${2:-}" ] && printf '    Arreglo: %s\n' "$2" >&2
   exit 1
 }
+# net "<qué>" <comando...>: operación de red con 3 intentos; si se agotan,
+# muestra el error real de git (stdout del comando pasa tal cual).
+net() {
+  local what="$1" n=1 err; shift
+  err="$(mktemp)"
+  while ! "$@" 2>"$err"; do
+    if [ "$n" -ge 3 ]; then
+      c_warn "$what: falló 3 veces. Error de git:"
+      sed 's/^/      /' "$err" >&2
+      rm -f "$err"
+      return 1
+    fi
+    c_warn "$what: falló ($n/3), reintento en $((n * 10))s"
+    sleep $((n * 10)); n=$((n + 1))
+  done
+  rm -f "$err"
+}
+
+# clone_into <destino> <args de git clone...>: clona en <destino>.partial y
+# recién al terminar lo mueve, así un reintento nunca pisa nada a medias.
+clone_into() {
+  local dest="$1"; shift
+  [ ! -e "$dest" ] || { echo "$dest ya existe y no es un repo git" >&2; return 1; }
+  rm -rf "$dest.partial"
+  git clone "$@" "$dest.partial" && mv "$dest.partial" "$dest"
+}
+
+NET_FIX="volvé a correr el script (es re-ejecutable); si persiste, probá 'ssh -T git@github.com'"
+
 usage() { sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while [ $# -gt 0 ]; do
@@ -139,23 +179,21 @@ preflight() {
   docker info >/dev/null 2>&1 \
     || die "No hay acceso al daemon de Docker" "corré con sudo o agregá el usuario al grupo docker"
 
-  local repo branch failed=()
-  for repo in docker-odoo enterprise; do
-    git ls-remote --exit-code --heads "$(gh_url "$repo")" >/dev/null 2>&1 || failed+=("$repo")
-  done
-  [ ${#failed[@]} -eq 0 ] || die "Sin acceso por SSH a GitHub ($ORG/${failed[*]}) como $(id -un)" \
-    "cargá la llave de este usuario en GitHub o entrá con 'ssh -A' y probá 'ssh -T git@github.com'"
-
-  for spec in "${REPOS[@]}"; do
-    repo="${spec#*:}"
-    git ls-remote --exit-code "$(gh_url "$repo")" HEAD >/dev/null 2>&1 \
-      || die "Sin acceso por SSH a $ORG/$repo como $(id -un) (sí lo hay a docker-odoo y enterprise)" \
-             "'ssh -T git@github.com' muestra con qué cuenta o deploy key entra este servidor; dale acceso de lectura a $ORG/$repo"
-    for env in "${ENVS[@]}"; do
-      branch="$env"
-      git ls-remote --exit-code --heads "$(gh_url "$repo")" "$branch" >/dev/null 2>&1 \
+  # Una consulta por repo; las ramas se buscan en su lista de heads.
+  local repo heads branch needed
+  for repo in docker-odoo enterprise "${REPOS[@]#*:}"; do
+    heads="$(net "Acceso a $ORG/$repo" git ls-remote --heads "$(gh_url "$repo")")" \
+      || die "Sin acceso por SSH a $ORG/$repo como $(id -un) (error de git arriba)" \
+             "'ssh -T git@github.com' muestra con qué cuenta o deploy key entra este servidor; dale lectura a $ORG/$repo"
+    case "$repo" in
+      docker-odoo) needed="$DO_BRANCH" ;;
+      enterprise) needed="$(printf '%s\n' "${REPOS[@]%%:*}" | sort -u)" ;;
+      *) needed="${ENVS[*]}" ;;
+    esac
+    for branch in $needed; do
+      grep -q "refs/heads/$branch\$" <<<"$heads" \
         || die "El repo $ORG/$repo no tiene la rama '$branch'" \
-               "creá la rama en GitHub o corré solo el otro ambiente con --env"
+               "creá la rama en GitHub, revisá --branch/--repo o limitá el ambiente con --env"
     done
   done
   c_info "git, docker y accesos a GitHub OK"
@@ -295,7 +333,7 @@ migrate_legacy() {
 
 checkout_docker_odoo() {
   local d="$1"
-  git -C "$d" fetch -q origin "$DO_BRANCH" \
+  net "Traer $DO_BRANCH de docker-odoo" git -C "$d" fetch -q origin "$DO_BRANCH" \
     || die "No se pudo traer la rama $DO_BRANCH de docker-odoo" "revisá 'git -C $d remote -v' y el acceso a GitHub"
   local cur; cur="$(git -C "$d" rev-parse --abbrev-ref HEAD)"
   if [ "$cur" = "$DO_BRANCH" ]; then
@@ -317,7 +355,8 @@ prepare_docker_odoo() {
   elif [ -d "$dir" ]; then
     is_legacy "$dir" && migrate_legacy "$dir" "$env"
   else
-    git clone -q -b "$DO_BRANCH" "$(gh_url docker-odoo)" "$dir"
+    net "Clonar docker-odoo" clone_into "$dir" -q -b "$DO_BRANCH" "$(gh_url docker-odoo)" \
+      || die "No se pudo clonar docker-odoo" "$NET_FIX"
     c_info "docker-odoo clonado en $dir"
   fi
   [ -d "$dir/.git" ] || die "$dir no es un repo git" "movelo a un costado y volvé a correr"
@@ -339,7 +378,8 @@ sync_enterprise() {
       c_warn "enterprise_v$major tiene cambios locales; no se actualizó"
       return
     fi
-    git -C "$dest" fetch -q --depth 1 origin "$version"
+    net "Actualizar enterprise $version" git -C "$dest" fetch -q --depth 1 origin "$version" \
+      || die "No se pudo actualizar enterprise $version" "$NET_FIX"
     git -C "$dest" checkout -q -B "$version" FETCH_HEAD
     c_info "enterprise_v$major actualizado ($version)"
     return
@@ -358,7 +398,8 @@ sync_enterprise() {
   done
 
   c_info "clonando enterprise $version (depth 1)..."
-  git clone -q --depth 1 -b "$version" "$(gh_url enterprise)" "$dest"
+  net "Clonar enterprise $version" clone_into "$dest" -q --depth 1 -b "$version" "$(gh_url enterprise)" \
+    || die "No se pudo clonar enterprise $version" "$NET_FIX"
 }
 
 # ── Paso 3: repos del cliente ──────────────────────────────────────────────
@@ -369,7 +410,8 @@ sync_client_repo() {
 
   if [ ! -d "$dest/.git" ]; then
     c_info "clonando $repo ($branch) con submódulos..."
-    git clone -q -b "$branch" --recurse-submodules "$(gh_url "$repo")" "$dest"
+    net "Clonar $repo" clone_into "$dest" -q -b "$branch" --recurse-submodules "$(gh_url "$repo")" \
+      || die "No se pudo clonar $repo ($branch)" "$NET_FIX"
     return
   fi
 
@@ -377,7 +419,8 @@ sync_client_repo() {
     c_warn "$repo tiene cambios locales; no se actualizó"
     return
   fi
-  git -C "$dest" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+  net "Traer $repo ($branch)" git -C "$dest" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" \
+    || die "No se pudo actualizar $repo ($branch)" "$NET_FIX"
   if [ "$(git -C "$dest" rev-parse --abbrev-ref HEAD)" != "$branch" ]; then
     if git -C "$dest" show-ref -q --verify "refs/heads/$branch"; then
       git -C "$dest" checkout -q "$branch"
@@ -388,7 +431,8 @@ sync_client_repo() {
   git -C "$dest" merge -q --ff-only "origin/$branch" \
     || c_warn "$repo: la rama local $branch divergió de origin; no se actualizó"
   git -C "$dest" submodule sync -q --recursive
-  git -C "$dest" submodule update -q --init --recursive
+  net "Submódulos de $repo" git -C "$dest" submodule update -q --init --recursive \
+    || die "No se pudieron actualizar los submódulos de $repo" "$NET_FIX"
   c_info "$repo actualizado ($branch @ $(git -C "$dest" rev-parse --short HEAD))"
 }
 
