@@ -287,6 +287,27 @@ def _odoo_service(inst_name, inst_conf, odoo_conf, db_name, db_conf, dockerfile,
     return lines
 
 
+def nginx_http_port(config):
+    """Host port that publishes nginx's subdomain listener (container :80).
+
+    ``nginx.http_port`` in instances.json; defaults to 80. ``null`` (or
+    ``false``) leaves it unpublished, so a second docker-odoo checkout on the
+    same host does not fight over port 80: its instances stay reachable on
+    their own ``external_port``.
+    """
+    nginx_conf = config.get("nginx") or {}
+    if "http_port" not in nginx_conf:
+        return 80
+    port = nginx_conf["http_port"]
+    if port is None or port is False:
+        return None
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+        raise ValueError(
+            f"nginx.http_port debe ser un puerto (1-65535) o null, no {port!r}"
+        )
+    return port
+
+
 def _nginx_service(config):
     """Generate nginx service that maps all instance external ports."""
     all_ports = [
@@ -310,8 +331,10 @@ def _nginx_service(config):
         "    extra_hosts:",
         '      - "host.docker.internal:host-gateway"',
         "    ports:",
-        '      - "80:80"',
     ]
+    http_port = nginx_http_port(config)
+    if http_port is not None:
+        lines.append(f'      - "{http_port}:80"')
     for port in all_ports:
         lines.append(f'      - "{port}:{port}"')
 

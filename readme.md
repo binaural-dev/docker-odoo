@@ -238,6 +238,18 @@ Para correr `./odoo build` en un contexto no interactivo (CI, automatización), 
 }
 ```
 
+### `nginx` (opcional)
+
+```json
+{
+  "nginx": {
+    "http_port": 80
+  }
+}
+```
+
+Puerto del host que publica el listener por subdominio de nginx (el `:80` del contenedor). Default `80`. Con `null` no se publica: las instancias siguen accesibles por su `external_port`. Sirve para tener **dos checkouts de docker-odoo en el mismo servidor** (ej. staging y release) sin que ambos peleen por el puerto 80 del host.
+
 ## Estructura de carpetas
 
 ```
@@ -717,6 +729,59 @@ scripts/precommit <instance> -m <modules>
 ./odoo apk <cliente> --domain vendedores.<cliente>.com \
     --package com.binaural.<cliente>.ventas \
     --version 1.2.0 --version-code 12000
+```
+
+### `scripts/server-bootstrap` — Servidor de staging/release en un comando
+
+Deja listo un servidor con una carpeta de docker-odoo por ambiente
+(`<root>/docker-odoo-staging`, `<root>/docker-odoo-release`), cada una con los
+repos del cliente en la rama del ambiente y **un Postgres propio por repo**.
+
+```bash
+sudo ./server-bootstrap --root /ruta/a/Documents \
+    --repo 17.0:<cliente> --repo 19.0:<cliente>-19
+```
+
+Por cada ambiente:
+
+1. **Estructura vieja** (rama `master`, `.env`, `docker-compose.app.yml`): detiene
+   y borra sus contenedores (los volúmenes quedan, el script los lista), mueve
+   `.env` y lo no reutilizable de `src/` a `<root>/legacy-<ambiente>-<fecha>/`,
+   guarda cambios locales en `git stash` y pasa la carpeta a `master-multi`.
+   Para staging toma `<root>/docker-odoo` y lo renombra. Un `src/enterprise`
+   viejo se reutiliza como `src/enterprise_v<N>` si su rama coincide.
+2. **Enterprise por versión** en `src/enterprise_v<N>` (`--depth 1`). El segundo
+   ambiente lo copia del primero con un clon local, sin red.
+3. **Repos del cliente** en `src/custom/<repo>`, rama `staging` o `release`, con
+   submódulos.
+4. **`instances.json`**: una base de datos y una instancia por repo. Solo agrega
+   o refresca lo suyo; puertos y contraseñas existentes se respetan.
+5. `./odoo build --no-confirm` y `./odoo start <instancia>` por cada una.
+
+| Ambiente | Instancias desde | MailHog |
+|----------|------------------|---------|
+| staging  | 8070             | 8025    |
+| release  | 8080             | 8026    |
+
+Si la carpeta tenía la estructura vieja, su `.env` manda: la instancia de su
+`ODOO_VERSION` conserva `EXTERNAL_PORT_ODOO` (el puerto que la gente ya usa),
+`WORKERS` y `MAX_CRON_THREADS`; las demás toman los puertos siguientes, y todas
+heredan `ADMIN_PASSWORD` como master password (sin `.env` viejo se genera una;
+nunca queda la `admin` del template). `nginx.http_port` queda en `null` en
+ambos ambientes: en un servidor el `:80` suele estar ocupado y se entra por
+`IP:puerto`.
+
+Es re-ejecutable: correrlo de nuevo actualiza enterprise, repos y build. Con
+`--dry-run` muestra el plan y verifica accesos sin tocar nada; `--env staging`
+o `--env release` limita a un ambiente. `--help` lista todas las opciones.
+
+En un servidor que todavía está en la rama vieja, el script no existe en el
+checkout; se saca de `master-multi` sin cambiar de rama:
+
+```bash
+git -C docker-odoo fetch origin master-multi
+git -C docker-odoo show origin/master-multi:scripts/server-bootstrap > ~/server-bootstrap
+chmod +x ~/server-bootstrap
 ```
 
 ### `./odoo apk` — Generar el APK/AAB de la app (Trusted Web Activity)
