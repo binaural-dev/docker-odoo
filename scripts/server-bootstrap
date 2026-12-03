@@ -148,10 +148,13 @@ preflight() {
 
   for spec in "${REPOS[@]}"; do
     repo="${spec#*:}"
+    git ls-remote --exit-code "$(gh_url "$repo")" HEAD >/dev/null 2>&1 \
+      || die "Sin acceso por SSH a $ORG/$repo como $(id -un) (sí lo hay a docker-odoo y enterprise)" \
+             "'ssh -T git@github.com' muestra con qué cuenta o deploy key entra este servidor; dale acceso de lectura a $ORG/$repo"
     for env in "${ENVS[@]}"; do
       branch="$env"
       git ls-remote --exit-code --heads "$(gh_url "$repo")" "$branch" >/dev/null 2>&1 \
-        || die "El repo $ORG/$repo no tiene la rama '$branch' (o no hay acceso)" \
+        || die "El repo $ORG/$repo no tiene la rama '$branch'" \
                "creá la rama en GitHub o corré solo el otro ambiente con --env"
     done
   done
