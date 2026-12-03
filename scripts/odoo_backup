@@ -276,14 +276,14 @@ class DumpManager:
             f"if [ -f {shlex.quote(self.dump_path)} ]; then "
             f"echo 'ERROR: El archivo {shlex.quote(self.dump_path)} ya existe.' >&2; exit 1; "
             f"else "
-            f"{pg_dump_bin} -h {shlex.quote(self.db_host)} -p {shlex.quote(self.db_port)} "
+            f"{pg_dump_bin} -h {shlex.quote(self.db_host)} -p {shlex.quote(str(self.db_port))} "
             f"-U {shlex.quote(self.db_user)} "
             f"-F p -d {shlex.quote(self.db_name)} -f {shlex.quote(self.dump_path)} -b; "
             f"fi"
         )
 
         overwriting_cmd = (
-            f"{pg_dump_bin} -h {shlex.quote(self.db_host)} -p {shlex.quote(self.db_port)} "
+            f"{pg_dump_bin} -h {shlex.quote(self.db_host)} -p {shlex.quote(str(self.db_port))} "
             f"-U {shlex.quote(self.db_user)} "
             f"-F p -d {shlex.quote(self.db_name)} -f {shlex.quote(self.dump_path)} -b; "
         )
