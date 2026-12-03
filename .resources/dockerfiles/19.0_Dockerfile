@@ -42,7 +42,11 @@ RUN apt-get update \
 RUN npm install --force -g rtlcss@3.4.0 es-check@6.0.0 eslint@8.1.0 prettier@2.7.1 eslint-config-prettier@8.5.0 eslint-plugin-prettier@4.2.1
 
 ADD https://raw.githubusercontent.com/odoo/odoo/19.0/debian/control /tmp/control.txt
-RUN curl -sSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /etc/apt/trusted.gpg.d/psql_client.asc \
+RUN for attempt in 1 2 3 4 5; do \
+        curl -fsSL --connect-timeout 15 --max-time 60 -o /etc/apt/trusted.gpg.d/psql_client.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc && break; \
+        rm -f /etc/apt/trusted.gpg.d/psql_client.asc; echo "PostgreSQL key download failed ($attempt/5), retrying"; sleep 5; \
+    done \
+    && test -s /etc/apt/trusted.gpg.d/psql_client.asc \
     && echo "deb http://apt.postgresql.org/pub/repos/apt/ `lsb_release -s -c`-pgdg main" > /etc/apt/sources.list.d/pgclient.list \
     && apt-get update \
     && sed -n '/^Depends:/,/^[A-Z]/p' /tmp/control.txt \
@@ -53,11 +57,16 @@ RUN curl -sSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /etc/apt/tru
 
 ARG ODOO_VERSION
 ARG ODOO_RELEASE
-RUN curl --fail --retry 5 --retry-delay 10 --retry-connrefused -C - -o odoo.deb -sSL http://nightly.odoo.com/19.0/nightly/deb/odoo_19.0.latest_all.deb \
+RUN curl --fail --retry 5 --retry-delay 10 --retry-connrefused --retry-all-errors -C - -o odoo.deb -sSL http://nightly.odoo.com/19.0/nightly/deb/odoo_19.0.latest_all.deb \
     && apt-get update \
     && apt-get -y install --no-install-recommends python3-lxml \
     && apt-get -y install --no-install-recommends ./odoo.deb \
     && rm -rf /var/lib/apt/lists/* odoo.deb
+
+RUN f=/usr/lib/python3/dist-packages/odoo/service/server.py \
+    && { sed -i 's/^\( *INOTIFY_LISTEN_EVENTS = IN_MODIFY | IN_CREATE | IN_MOVED_TO\)$/\1 | inotify.constants.IN_ATTRIB/' "$f" \
+         && grep -q 'IN_MOVED_TO | inotify.constants.IN_ATTRIB' "$f"; } \
+    || echo "WARNING: autoreload inotify mask not patched in $f (IN_ATTRIB needed for Colima/virtiofs mounts)"
 
 # Install chrome with values {"chrome_version": "123.0.6312.58-1"}
 RUN ARCH=$(dpkg --print-architecture) && \
