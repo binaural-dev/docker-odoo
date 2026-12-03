@@ -378,6 +378,9 @@ sync_enterprise() {
       c_warn "enterprise_v$major tiene cambios locales; no se actualizó"
       return
     fi
+    # Un clon reutilizado puede traer origin por HTTPS con un token vencido;
+    # el acceso verificado en el preflight es el de SSH.
+    git -C "$dest" remote set-url origin "$(gh_url enterprise)"
     net "Actualizar enterprise $version" git -C "$dest" fetch -q --depth 1 origin "$version" \
       || die "No se pudo actualizar enterprise $version" "$NET_FIX"
     git -C "$dest" checkout -q -B "$version" FETCH_HEAD
@@ -419,6 +422,7 @@ sync_client_repo() {
     c_warn "$repo tiene cambios locales; no se actualizó"
     return
   fi
+  git -C "$dest" remote set-url origin "$(gh_url "$repo")"
   net "Traer $repo ($branch)" git -C "$dest" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" \
     || die "No se pudo actualizar $repo ($branch)" "$NET_FIX"
   if [ "$(git -C "$dest" rev-parse --abbrev-ref HEAD)" != "$branch" ]; then
