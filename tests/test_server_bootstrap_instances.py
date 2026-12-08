@@ -53,10 +53,11 @@ class ServerBootstrapInstancesTest(unittest.TestCase):
         data = self._run()
 
         self.assertEqual(set(data["instances"]), {"acme", "acme-19"})
-        self.assertEqual(set(data["databases"]), {"acme", "acme-19"})
-        self.assertEqual(data["databases"]["acme"]["postgres_version"], 16)
-        self.assertEqual(data["databases"]["acme-19"]["postgres_version"], 18)
-        self.assertNotEqual(data["databases"]["acme"]["port"], data["databases"]["acme-19"]["port"])
+        self.assertEqual(set(data["databases"]), {"acme-pg", "acme-19-pg"})
+        self.assertEqual(data["instances"]["acme"]["database"], "acme-pg")
+        self.assertEqual(data["databases"]["acme-pg"]["postgres_version"], 16)
+        self.assertEqual(data["databases"]["acme-19-pg"]["postgres_version"], 18)
+        self.assertNotEqual(data["databases"]["acme-pg"]["port"], data["databases"]["acme-19-pg"]["port"])
         self.assertEqual(data["instances"]["acme"]["external_port"], 8080)
         self.assertEqual(data["instances"]["acme-19"]["external_port"], 8081)
         self.assertIsNone(data["nginx"]["http_port"])
@@ -115,6 +116,28 @@ class ServerBootstrapInstancesTest(unittest.TestCase):
         passwords = {i["overwrite_odoo_config"]["admin_password"] for i in data["instances"].values()}
         self.assertEqual(len(passwords), 1)
         self.assertNotIn("admin", passwords)
+
+    def test_generated_compose_has_no_duplicate_volumes(self):
+        from generators.compose_generator import generate_compose
+        self._run()
+        config = load_full_config(self.base)
+        path = generate_compose(self.base, config, {"17.0": "D17", "19.0": "D19"})
+        with open(path) as f:
+            volumes = f.read().split("\nvolumes:\n")[1].split("\nnetworks:")[0].split()
+        self.assertEqual(len(volumes), len(set(volumes)))
+
+    def test_migrates_database_named_like_its_instance(self):
+        data = self._run()
+        data["databases"]["acme"] = data["databases"].pop("acme-pg")
+        data["instances"]["acme"]["database"] = "acme"
+        with open(os.path.join(self.base, "instances.json"), "w") as f:
+            json.dump(data, f)
+
+        fixed = self._run()
+
+        self.assertNotIn("acme", fixed["databases"])
+        self.assertEqual(fixed["instances"]["acme"]["database"], "acme-pg")
+        self.assertEqual(fixed["databases"]["acme-pg"], data["databases"]["acme"])
 
     def test_bad_repo_spec_is_an_error(self):
         self.assertEqual(sbi.main(["--base", self.base, "--repo", "acme", "--port-base", "1"]), 1)

@@ -149,11 +149,18 @@ def upsert(data, base, repos, port_base, nginx_http_port, mailhog_port, pg_profi
 
     next_port = port_base
     for version, repo in repos:
-        if repo not in databases:
+        # Not named like the instance: both would get a "<name>-data" volume.
+        db_key = f"{repo}-pg"
+        if (repo in databases and db_key not in databases
+                and instances.get(repo, {}).get("database") == repo):
+            databases[db_key] = databases.pop(repo)
+            instances[repo]["database"] = db_key
+            changes.append(f"base de datos '{repo}' renombrada a '{db_key}'")
+        if db_key not in databases:
             while next_db_port in used_db_ports:
                 next_db_port += 1
             used_db_ports.add(next_db_port)
-            databases[repo] = {
+            databases[db_key] = {
                 "postgres_version": POSTGRES_BY_ODOO.get(version, DEFAULT_POSTGRES),
                 "port": next_db_port,
                 "expose_host_port": False,
@@ -163,7 +170,7 @@ def upsert(data, base, repos, port_base, nginx_http_port, mailhog_port, pg_profi
                 "bootstrap_password": generate_db_password(),
                 "config": pg_profile,
             }
-            changes.append(f"base de datos '{repo}' (Postgres {databases[repo]['postgres_version']})")
+            changes.append(f"base de datos '{db_key}' (Postgres {databases[db_key]['postgres_version']})")
 
         addons = addons_for(base, repo, version)
         inst = instances.get(repo)
@@ -184,7 +191,7 @@ def upsert(data, base, repos, port_base, nginx_http_port, mailhog_port, pg_profi
                 "enabled": True,
                 "odoo_version": version,
                 "external_port": port,
-                "database": repo,
+                "database": db_key,
                 "odoo_config": ensure_odoo_config(data, version),
                 "production": False,
                 "overwrite_odoo_config": overwrite,
