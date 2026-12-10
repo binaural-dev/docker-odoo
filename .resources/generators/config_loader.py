@@ -212,7 +212,7 @@ def _validate_exposure(db_name, db_conf):
     if not isinstance(cidrs, list) or not cidrs:
         raise ValueError(
             f"Database '{db_name}': 'expose_allow_cidrs' debe ser una lista de "
-            f"redes, por ejemplo [\"192.168.10.0/23\"]"
+            f"redes, por ejemplo [\"192.168.1.0/24\"]"
         )
     for cidr in cidrs:
         try:
@@ -220,7 +220,7 @@ def _validate_exposure(db_name, db_conf):
         except (TypeError, ValueError):
             raise ValueError(
                 f"Database '{db_name}': '{cidr}' en 'expose_allow_cidrs' no es "
-                f"una red válida (ejemplo: 192.168.10.0/23)"
+                f"una red válida (ejemplo: 192.168.1.0/24)"
             ) from None
 
 

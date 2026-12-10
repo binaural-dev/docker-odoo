@@ -63,12 +63,12 @@ class PublishedServiceTest(unittest.TestCase):
         self.assertNotIn("ssl=on", block)
 
     def test_bound_to_one_address(self):
-        block = self._db_block(_config(expose_host_port=True, expose_bind_ip="192.168.10.200"))
-        self.assertIn('- "192.168.10.200:5432:5432"', block)
+        block = self._db_block(_config(expose_host_port=True, expose_bind_ip="192.168.1.10"))
+        self.assertIn('- "192.168.1.10:5432:5432"', block)
 
     def test_allowed_networks_get_their_hba_and_ssl(self):
         config = _config(
-            expose_host_port=True, expose_allow_cidrs=["192.168.10.0/23"],
+            expose_host_port=True, expose_allow_cidrs=["192.168.1.0/24"],
             config="postgresql.small.conf",
         )
         block = self._db_block(config)
@@ -77,19 +77,19 @@ class PublishedServiceTest(unittest.TestCase):
         self.assertIn('"ssl=on"', block)
         hba = os.path.join(self.tmpdir, ".resources", "dbconfigs", hba_filename("v19"))
         with open(hba) as f:
-            self.assertIn("192.168.10.0/23", f.read())
+            self.assertIn("192.168.1.0/24", f.read())
 
 
 class HbaTest(unittest.TestCase):
     def setUp(self):
         self.rules = [
-            line.split() for line in render_hba(["192.168.10.0/23"]).splitlines()
+            line.split() for line in render_hba(["192.168.1.0/24"]).splitlines()
             if line and not line.startswith("#")
         ]
 
     def test_read_only_group_only_over_ssl_from_allowed_networks(self):
         self.assertIn(
-            ["hostssl", "all", "+readonly_access", "192.168.10.0/23", "scram-sha-256"],
+            ["hostssl", "all", "+readonly_access", "192.168.1.0/24", "scram-sha-256"],
             self.rules,
         )
         self.assertIn(["host", "all", "+readonly_access", "all", "reject"], self.rules)
@@ -99,7 +99,7 @@ class HbaTest(unittest.TestCase):
         self.assertEqual(self.rules[-2], ["host", "all", "all", "samenet", "scram-sha-256"])
         self.assertEqual(self.rules[-1], ["host", "all", "all", "all", "reject"])
         ssl_line = self.rules.index(
-            ["hostssl", "all", "+readonly_access", "192.168.10.0/23", "scram-sha-256"]
+            ["hostssl", "all", "+readonly_access", "192.168.1.0/24", "scram-sha-256"]
         )
         self.assertLess(ssl_line, self.rules.index(self.rules[-2]))
 
@@ -110,18 +110,18 @@ class ExposureValidationTest(unittest.TestCase):
 
     def test_valid_settings(self):
         self._validate(
-            expose_host_port=True, expose_bind_ip="192.168.10.200",
-            expose_allow_cidrs=["192.168.10.0/23", "192.168.100.0/24"],
+            expose_host_port=True, expose_bind_ip="192.168.1.10",
+            expose_allow_cidrs=["192.168.1.0/24", "192.168.2.0/24"],
         )
 
     def test_requires_a_published_port(self):
         with self.assertRaisesRegex(ValueError, "expose_host_port"):
-            self._validate(expose_allow_cidrs=["192.168.10.0/23"])
+            self._validate(expose_allow_cidrs=["192.168.1.0/24"])
 
     def test_rejects_a_bad_network(self):
         """A typo would otherwise reach pg_hba.conf and keep Postgres down."""
-        with self.assertRaisesRegex(ValueError, "192.168.10/23"):
-            self._validate(expose_host_port=True, expose_allow_cidrs=["192.168.10/23"])
+        with self.assertRaisesRegex(ValueError, "192.168.1/24"):
+            self._validate(expose_host_port=True, expose_allow_cidrs=["192.168.1/24"])
 
     def test_rejects_a_bad_bind_ip(self):
         with self.assertRaisesRegex(ValueError, "expose_bind_ip"):

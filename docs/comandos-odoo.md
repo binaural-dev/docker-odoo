@@ -175,8 +175,8 @@ publicado. En `databases.<servicio>`:
 
 ```json
 "expose_host_port": true,
-"expose_bind_ip": "192.168.10.200",
-"expose_allow_cidrs": ["192.168.10.0/23"]
+"expose_bind_ip": "192.168.1.10",
+"expose_allow_cidrs": ["192.168.1.0/24"]
 ```
 
 - `expose_bind_ip`: el puerto escucha solo en esa IP del servidor (la de la
