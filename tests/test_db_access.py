@@ -142,6 +142,12 @@ class GrantSqlTest(unittest.TestCase):
             )
         self.assertNotRegex(self.sql, r"GRANT (INSERT|UPDATE|DELETE|ALL)")
 
+    def test_usage_on_every_schema(self):
+        """Odoo's unaccent wrapper lives in unaccent_schema: with USAGE on
+        public only, even count(*) on a table failed on svrodoo."""
+        self.assertIn("GRANT USAGE ON SCHEMA %I TO %I", self.sql)
+        self.assertNotIn("GRANT USAGE ON SCHEMA public", self.sql)
+
     def test_secret_tables_and_columns_are_closed(self):
         for table in ("ir_config_parameter", "res_users_apikeys", "payment_provider"):
             self.assertIn(f"'{table}'", self.sql)

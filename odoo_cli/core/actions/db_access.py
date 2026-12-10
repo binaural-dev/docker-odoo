@@ -73,7 +73,17 @@ def database_grant_sql(ro_user: str, owners: list[str]) -> str:
     tables = ", ".join(_sql_literal(t) for t in SECRET_TABLES)
     columns = ", ".join(_sql_literal(c) for c in RES_USERS_SECRET_COLUMNS)
     statements = [
-        f"GRANT USAGE ON SCHEMA public TO {ro};",
+        # USAGE on every schema, not only public: Odoo's unaccent wrapper
+        # calls into unaccent_schema, and the planner inlines it even for a
+        # plain count(*). USAGE lets functions resolve, it reads no table.
+        f"""DO $$
+DECLARE s text;
+BEGIN
+  FOR s IN SELECT nspname FROM pg_namespace
+           WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' LOOP
+    EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', s, {_sql_literal(ro_user)});
+  END LOOP;
+END $$;""",
         f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {ro};",
     ]
     statements += [
