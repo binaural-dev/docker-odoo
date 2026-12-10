@@ -83,7 +83,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "  Git / submódulos    sync, update-tags, update-tags-bulk, "
             "submodule-status\n"
             "  Cobertura de tests  coverage-status, coverage\n"
-            "  Postgres / roles    provision-role, psql remove, backup, restore\n"
+            "  Postgres / roles    provision-role, db-access, psql remove, backup, restore\n"
             "  Config / infra      new, config, hosts, enable, disable, "
             "validate-instances, tui, apk, agent\n"
             "\n"
@@ -354,6 +354,31 @@ def _build_parser() -> argparse.ArgumentParser:
             "Aprovisionar también instancias que son las únicas de su "
             "servicio de Postgres (por defecto se saltean)"
         ),
+    )
+
+    # db-access
+    p = subparsers.add_parser(
+        "db-access",
+        help="Da (o quita) acceso de solo lectura a las bases de una instancia",
+        description=(
+            "Crea un rol de Postgres de solo lectura para las bases que "
+            "matchean el db_filter de la instancia (para BI o reportes del "
+            "cliente), sin acceso a contraseñas, API keys ni credenciales. "
+            "Guarda read_only_user/read_only_password en instances.json.\n\n"
+            "Para que se conecten desde su red, el servicio de Postgres "
+            "necesita expose_host_port, expose_bind_ip y expose_allow_cidrs "
+            "en instances.json (solo esas redes, solo por SSL).\n\n"
+            "Reinicia unos segundos el contenedor de Postgres. "
+            "Ejemplo: ./odoo db-access bufalinda-release"
+        ),
+    )
+    p.add_argument(
+        "instance", nargs="?", default=None,
+        help="Nombre de instancia (opcional: sin esto se elige de un menú)",
+    )
+    p.add_argument(
+        "--revoke", action="store_true", default=False,
+        help="Quitar el acceso: borra el rol y sus credenciales",
     )
 
     # update

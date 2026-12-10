@@ -65,6 +65,7 @@ from odoo_cli.core.actions.maintenance import (
     update_tags,
     update_tags_bulk,
 )
+from odoo_cli.core.actions.db_access import db_access
 from odoo_cli.core.actions.instance_config import configure_instance
 from odoo_cli.core.actions.instance_state import set_instances_enabled
 from odoo_cli.core.actions.modules import reset_password, update
@@ -306,6 +307,14 @@ def dispatch(
             runner, config, names, base_path,
             generate_credentials=getattr(args, "generate_credentials", False),
             force=getattr(args, "force", False),
+        )
+
+    elif args.action == "db-access":
+        if args.instance is None:
+            args.instance = prompt_for_instance(runner, config, "db-access")
+        db_access(
+            runner, config, args.instance, base_path,
+            revoke=getattr(args, "revoke", False),
         )
 
     elif args.action == "update":

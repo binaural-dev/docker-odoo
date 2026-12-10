@@ -59,6 +59,8 @@
       "postgres_version": 15,                  // Version de PostgreSQL a usar
       "port": 5432,                            // Puerto en el host (solo se publica si expose_host_port: true)
       "expose_host_port": false,               // true para publicar el puerto al host (clientes de escritorio, etc.)
+      // "expose_bind_ip": "192.168.10.200",   // Publicar solo en esa IP del servidor (la de la red interna)
+      // "expose_allow_cidrs": ["192.168.10.0/23"], // Redes desde donde entran los usuarios de './odoo db-access' (solo SSL)
       "user": "odoo",                          // Usuario de PostgreSQL
       "password": "odoo",                      // Password de PostgreSQL
       "config": "postgresql.small.conf"        // Archivo de config en .resources/dbconfigs/

@@ -3,6 +3,7 @@ Loads and validates instances.json configuration.
 Resolves odoo_config references and applies overwrite_odoo_config merges.
 """
 
+import ipaddress
 import json
 import os
 import sys
@@ -184,6 +185,43 @@ def _validate_database(db_name, db_conf):
         raise ValueError(
             f"Database '{db_name}': 'host' requerido cuando create_container=false"
         )
+
+    _validate_exposure(db_name, db_conf)
+
+
+def _validate_exposure(db_name, db_conf):
+    """``expose_bind_ip`` / ``expose_allow_cidrs`` only make sense on a
+    published port, and a typo'd network must fail here, not in pg_hba.conf
+    where Postgres refuses to start."""
+    bind_ip = db_conf.get("expose_bind_ip")
+    cidrs = db_conf.get("expose_allow_cidrs")
+    if (bind_ip or cidrs) and not db_conf.get("expose_host_port", False):
+        raise ValueError(
+            f"Database '{db_name}': 'expose_bind_ip'/'expose_allow_cidrs' "
+            f"requieren 'expose_host_port': true"
+        )
+    if bind_ip:
+        try:
+            ipaddress.ip_address(bind_ip)
+        except ValueError:
+            raise ValueError(
+                f"Database '{db_name}': 'expose_bind_ip' = '{bind_ip}' no es una IP"
+            ) from None
+    if cidrs is None:
+        return
+    if not isinstance(cidrs, list) or not cidrs:
+        raise ValueError(
+            f"Database '{db_name}': 'expose_allow_cidrs' debe ser una lista de "
+            f"redes, por ejemplo [\"192.168.10.0/23\"]"
+        )
+    for cidr in cidrs:
+        try:
+            ipaddress.ip_network(cidr, strict=False)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"Database '{db_name}': '{cidr}' en 'expose_allow_cidrs' no es "
+                f"una red válida (ejemplo: 192.168.10.0/23)"
+            ) from None
 
 
 def _validate_instance(inst_name, inst_conf, config):
@@ -425,6 +463,17 @@ def dedicated_role_name(name):
     """Postgres role for the instance. provision-role interpolates it into SQL
     unquoted, so it must be a plain identifier: lowercase alnum + underscores."""
     return "app_" + re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def read_only_role_name(name):
+    """Read-only Postgres role for the instance (``./odoo db-access``)."""
+    return "ro_" + re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+# NOLOGIN group every read-only role belongs to. pg_hba.conf names it
+# ("+readonly_access") instead of each role, so granting or revoking access
+# never needs a rebuild of the service.
+READ_ONLY_GROUP = "readonly_access"
 
 
 def dedicated_db_filter(name):

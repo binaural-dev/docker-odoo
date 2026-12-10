@@ -15,6 +15,10 @@ from .config_loader import (
     get_odoo_minor,
     is_production_instance,
 )
+from .pg_hba_generator import CONTAINER_HBA_DIR, hba_filename, write_hba_files
+
+# Self-signed certificate generated at image build time (db.Dockerfile).
+DB_SSL_DIR = "/etc/postgresql-ssl"
 
 # Internal ports used by Odoo (never exposed directly; nginx proxies them)
 ODOO_HTTP_PORT = 8069
@@ -56,6 +60,7 @@ def generate_compose(base_path, config, dockerfile_map):
     managed_dbs = get_managed_databases(config)
     for db_name, db_conf in managed_dbs.items():
         lines += _db_service(db_name, db_conf, project)
+    write_hba_files(base_path, managed_dbs)
 
     # --- Odoo instance services ---
     mailhog_conf = config.get("mailhog", {}) if config.get("mailhog", {}).get("enabled", False) else None
@@ -127,10 +132,20 @@ def _db_service(db_name, db_conf, project):
         f"  {container_name}:",
     ]
 
+    command = ["postgres"]
     if pg_config:
-        lines += [
-            f'    command: ["postgres", "-c", "config_file=/etc/postgres/dbconfigs/{pg_config}"]',
+        command += ["-c", f"config_file=/etc/postgres/dbconfigs/{pg_config}"]
+    if db_conf.get("expose_allow_cidrs"):
+        # Published to a network: its own pg_hba (see pg_hba_generator) and
+        # SSL with the certificate baked into the image (db.Dockerfile).
+        command += [
+            "-c", f"hba_file={CONTAINER_HBA_DIR}/{hba_filename(db_name)}",
+            "-c", "ssl=on",
+            "-c", f"ssl_cert_file={DB_SSL_DIR}/server.crt",
+            "-c", f"ssl_key_file={DB_SSL_DIR}/server.key",
         ]
+    if len(command) > 1:
+        lines += ["    command: [" + ", ".join(f'"{arg}"' for arg in command) + "]"]
 
     lines += [
         "    restart: always",
@@ -146,10 +161,14 @@ def _db_service(db_name, db_conf, project):
     # Host port publishing is opt-in: by default Postgres is only reachable
     # from sibling containers over the internal Docker network (db-<name>:5432).
     # Set "expose_host_port": true on the database config to publish it.
+    # "expose_bind_ip" narrows it to one host address (e.g. the LAN one),
+    # instead of every interface.
     if expose_host_port:
+        bind_ip = db_conf.get("expose_bind_ip")
+        published = f"{bind_ip}:{port}:5432" if bind_ip else f"{port}:5432"
         lines += [
             "    ports:",
-            f'      - "{port}:5432"',
+            f'      - "{published}"',
         ]
 
     lines += [

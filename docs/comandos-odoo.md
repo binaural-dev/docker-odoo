@@ -27,6 +27,7 @@ tocar Docker.
 | `fix-files [instancia]` | opcional* | `chown -R odoo:odoo` sobre el filestore |
 | `psql [instancia] [-d db]` | opcional* | Conecta a psql dentro del contenedor Odoo |
 | `pw [instancia] [-d db] [-l login] [-p pass]` | opcional* | Resetea contraseña de un usuario |
+| `db-access [instancia] [--revoke]` | opcional* | Usuario de Postgres de solo lectura (BI del cliente), sin acceso a claves |
 | `update [instancia] [-d db\|all] [-m mods]` | opcional* | `odoo -u <mods> -d <db> --stop-after-init` |
 | `init [instancia]` | opcional | Reporta qué `addons` faltan en disco (no clona) |
 | `new [nombre] [repo] [branch] [version]` | — | Wizard: clona repo del cliente + registra la instancia |
@@ -148,6 +149,46 @@ todo el compose. Siempre `--tail=10 -f` (streaming, no dump completo).
 Sin `-d`, te pregunta la base (con menú si hay más de una). Corre `psql`
 **dentro** del contenedor Odoo (no necesitás el cliente de Postgres en tu
 host), conectando a `db-<nombre>:5432` por la red interna.
+
+---
+
+### `db-access [instancia] [--revoke]`
+
+Le da al cliente un usuario de Postgres **de solo lectura** sobre las bases
+que matchean el `db_filter` de la instancia, para BI o reportes. Guarda
+`read_only_user` / `read_only_password` en la instancia de
+`instances.json` (el usuario es `ro_<instancia>`).
+
+- Lee todas las tablas, incluidas las que se creen después, **menos** las
+  que guardan secretos: `ir_config_parameter`, API keys, TOTP, sesiones,
+  credenciales de correo, pagos e IAP, certificados, y las columnas
+  `password`/`totp_secret` de `res_users`. Si después se instala un módulo
+  con tablas de credenciales, volver a correr el comando.
+- Cada sesión es de solo lectura, corta consultas de más de 5 minutos y
+  admite hasta 5 conexiones a la vez.
+- Crear el rol necesita el bootstrap: reinicia unos segundos el contenedor
+  de Postgres (igual que `provision-role`).
+- `--revoke` borra el rol y sus credenciales.
+
+Para que se conecten desde su red, el servicio de Postgres tiene que estar
+publicado. En `databases.<servicio>`:
+
+```json
+"expose_host_port": true,
+"expose_bind_ip": "192.168.10.200",
+"expose_allow_cidrs": ["192.168.10.0/23"]
+```
+
+- `expose_bind_ip`: el puerto escucha solo en esa IP del servidor (la de la
+  red interna), no en todas.
+- `expose_allow_cidrs`: `./odoo build` genera un `pg_hba` propio del
+  servicio y prende SSL. Desde esas redes entran **solo** los usuarios de
+  `db-access` y **solo por SSL** (`sslmode=require`). Cualquier otro
+  usuario, incluido el de Odoo, solo entra desde la red de Docker.
+
+Después de `./odoo build`, recrear el contenedor de Postgres para que tome
+el puerto, el `pg_hba` y el SSL:
+`docker compose -f docker-compose.generated.yml up -d --no-deps db-<servicio>`.
 
 ---
 
