@@ -188,5 +188,42 @@ class NginxGeneratorServiceNameTest(unittest.TestCase):
         self.assertNotIn("odoo-pgadmin", content)
 
 
+
+class NginxHttpPortTest(unittest.TestCase):
+    """``nginx.http_port`` lets two checkouts share a host without both
+    binding port 80."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="docker-odoo-test-")
+        self.config = _sample_config()
+
+    def _compose(self):
+        path = generate_compose(self.tmpdir, self.config, {"17.0": "Dockerfile.17.0"})
+        with open(path) as f:
+            return f.read()
+
+    def test_defaults_to_port_80(self):
+        self.assertIn('"80:80"', self._compose())
+
+    def test_custom_host_port(self):
+        self.config["nginx"] = {"http_port": 8090}
+        content = self._compose()
+        self.assertIn('"8090:80"', content)
+        self.assertNotIn('"80:80"', content)
+
+    def test_null_leaves_port_80_unpublished(self):
+        self.config["nginx"] = {"http_port": None}
+        content = self._compose()
+        nginx_block = content.split("  nginx:")[1].split("  pgadmin:")[0]
+        self.assertNotIn(':80"', nginx_block)
+        self.assertIn('"8069:8069"', nginx_block)
+
+    def test_invalid_port_is_rejected(self):
+        for bad in ("80", 0, 70000, True):
+            self.config["nginx"] = {"http_port": bad}
+            with self.assertRaises(ValueError):
+                self._compose()
+
+
 if __name__ == "__main__":
     unittest.main()
