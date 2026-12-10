@@ -63,14 +63,19 @@ SECRET_TABLES = (
 # res_users stays readable (who did what) minus these columns.
 RES_USERS_SECRET_COLUMNS = ("password", "totp_secret")
 
+# Defaults; per instance: read_only_connection_limit, read_only_statement_timeout.
 CONNECTION_LIMIT = 5
 STATEMENT_TIMEOUT = "5min"
 
 
-def database_grant_sql(ro_user: str, owners: list[str]) -> str:
-    """Grants for one database, run inside it. Idempotent."""
+def database_grant_sql(
+    ro_user: str, owners: list[str], extra_tables: list[str] | tuple = ()
+) -> str:
+    """Grants for one database, run inside it. Idempotent. ``extra_tables``
+    (``read_only_exclude_tables``) are closed like the built-in secrets: a
+    client's own integration may keep its keys in a custom table."""
     ro = _sql_ident(ro_user)
-    tables = ", ".join(_sql_literal(t) for t in SECRET_TABLES)
+    tables = ", ".join(_sql_literal(t) for t in (*SECRET_TABLES, *extra_tables))
     columns = ", ".join(_sql_literal(c) for c in RES_USERS_SECRET_COLUMNS)
     statements = [
         # USAGE on every schema, not only public: Odoo's unaccent wrapper
@@ -113,7 +118,13 @@ END $$;""")
     return "\n".join(statements)
 
 
-def role_sql(ro_user: str, ro_password: str, group: str) -> str:
+def role_sql(
+    ro_user: str,
+    ro_password: str,
+    group: str,
+    connection_limit: int = CONNECTION_LIMIT,
+    statement_timeout: str = STATEMENT_TIMEOUT,
+) -> str:
     """Create or refresh the role and its group, in the ``postgres`` db."""
     ro = _sql_ident(ro_user)
     return "\n".join([
@@ -127,11 +138,11 @@ BEGIN
   END IF;
 END $$;""",
         f"ALTER ROLE {ro} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION "
-        f"CONNECTION LIMIT {CONNECTION_LIMIT} PASSWORD {_sql_literal(ro_password)};",
+        f"CONNECTION LIMIT {int(connection_limit)} PASSWORD {_sql_literal(ro_password)};",
         f"ALTER ROLE {ro} SET default_transaction_read_only = on;",
-        f"ALTER ROLE {ro} SET statement_timeout = {_sql_literal(STATEMENT_TIMEOUT)};",
+        f"ALTER ROLE {ro} SET statement_timeout = {_sql_literal(statement_timeout)};",
         f"ALTER ROLE {ro} SET idle_in_transaction_session_timeout = "
-        f"{_sql_literal(STATEMENT_TIMEOUT)};",
+        f"{_sql_literal(statement_timeout)};",
         f"GRANT {_sql_ident(group)} TO {ro};",
     ])
 
@@ -286,7 +297,11 @@ def db_access(
                          f"DROP ROLE {_sql_ident(ro_user)};")
         else:
             _pg_exec(runner, container, boot_user, boot_pw, "postgres",
-                     role_sql(ro_user, ro_password, READ_ONLY_GROUP))
+                     role_sql(
+                         ro_user, ro_password, READ_ONLY_GROUP,
+                         inst_conf.get("read_only_connection_limit", CONNECTION_LIMIT),
+                         inst_conf.get("read_only_statement_timeout", STATEMENT_TIMEOUT),
+                     ))
             for row in databases:
                 db, owner = row.split("|", 1)
                 runner.info(f"  - {db}")
@@ -294,7 +309,9 @@ def db_access(
                          f"GRANT CONNECT ON DATABASE {_sql_ident(db)} TO {_sql_ident(ro_user)};")
                 owners = list(dict.fromkeys([owner, boot_user]))
                 _pg_exec(runner, container, boot_user, boot_pw, db,
-                         database_grant_sql(ro_user, owners))
+                         database_grant_sql(
+                             ro_user, owners, inst_conf.get("read_only_exclude_tables", ()),
+                         ))
     finally:
         _pg_exec(runner, container, boot_user, boot_pw, "postgres",
                  f"ALTER ROLE {_sql_ident(boot_user)} NOLOGIN;", check=False)

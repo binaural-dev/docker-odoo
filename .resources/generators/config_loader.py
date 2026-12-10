@@ -256,6 +256,8 @@ def _validate_instance(inst_name, inst_conf, config):
             f"no {inst_conf['production']!r}"
         )
 
+    _validate_read_only_settings(inst_name, inst_conf)
+
     odoo_conf = resolve_instance_config(inst_conf, config)
     if odoo_conf.get("dev_mode", False) and is_production_instance(inst_conf):
         raise ValueError(
@@ -270,6 +272,33 @@ def _validate_instance(inst_name, inst_conf, config):
     ]
     if len(ports) != len(set(ports)):
         raise ValueError("Los external_port de las instancias deben ser únicos")
+
+
+def _validate_read_only_settings(inst_name, inst_conf):
+    """Settings of './odoo db-access'. They end up in SQL, so anything but
+    the expected shape is rejected here."""
+    limit = inst_conf.get("read_only_connection_limit")
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+        raise ValueError(
+            f"Instancia '{inst_name}': 'read_only_connection_limit' debe ser un entero >= 1"
+        )
+    timeout = inst_conf.get("read_only_statement_timeout")
+    if timeout is not None and not (
+        isinstance(timeout, str) and re.fullmatch(r"\d+\s*(ms|s|min|h)", timeout)
+    ):
+        raise ValueError(
+            f"Instancia '{inst_name}': 'read_only_statement_timeout' debe ser como "
+            f"\"5min\", \"30s\" o \"1h\""
+        )
+    tables = inst_conf.get("read_only_exclude_tables")
+    if tables is not None and not (
+        isinstance(tables, list)
+        and all(isinstance(t, str) and re.fullmatch(r"[a-z_][a-z0-9_]*", t) for t in tables)
+    ):
+        raise ValueError(
+            f"Instancia '{inst_name}': 'read_only_exclude_tables' debe ser una lista "
+            f"de nombres de tabla (minúsculas, números y '_')"
+        )
 
 
 def _validate_cron_dbfilter_isolation(config):

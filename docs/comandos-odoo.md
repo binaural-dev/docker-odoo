@@ -169,6 +169,20 @@ que matchean el `db_filter` de la instancia, para BI o reportes. Guarda
 - Crear el rol necesita el bootstrap: reinicia unos segundos el contenedor
   de Postgres (igual que `provision-role`).
 - `--revoke` borra el rol y sus credenciales.
+- No sirve para respaldos completos: `pg_dump` con este usuario falla en
+  las tablas que tiene cerradas. Los respaldos salen de `./odoo backup`.
+
+Opcional, en la instancia de `instances.json` (después, volver a correr
+`./odoo db-access <instancia>`):
+
+```json
+"read_only_connection_limit": 10,
+"read_only_statement_timeout": "15min",
+"read_only_exclude_tables": ["mi_integracion_credenciales"]
+```
+
+`read_only_exclude_tables` suma tablas a las que ya se ocultan, por
+ejemplo las de una integración propia del cliente que guarda claves.
 
 Para que se conecten desde su red, el servicio de Postgres tiene que estar
 publicado. En `databases.<servicio>`:
@@ -186,9 +200,17 @@ publicado. En `databases.<servicio>`:
   `db-access` y **solo por SSL** (`sslmode=require`). Cualquier otro
   usuario, incluido el de Odoo, solo entra desde la red de Docker.
 
-Después de `./odoo build`, recrear el contenedor de Postgres para que tome
-el puerto, el `pg_hba` y el SSL:
+La primera vez, después de `./odoo build`, recrear el contenedor de
+Postgres para que tome el puerto, el `pg_hba` y el SSL:
 `docker compose -f docker-compose.generated.yml up -d --no-deps db-<servicio>`.
+
+Si después solo cambian las redes de `expose_allow_cidrs`, alcanza con
+`./odoo build` y recargar la configuración, **sin reiniciar**:
+`docker compose -f docker-compose.generated.yml kill -s HUP db-<servicio>`.
+
+El certificado es autofirmado: `sslmode=require` cifra pero no verifica el
+servidor. Para verificarlo, copiar `/etc/postgresql-ssl/server.crt` del
+contenedor al cliente y usar `sslmode=verify-ca` con `sslrootcert`.
 
 ---
 

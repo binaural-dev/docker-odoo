@@ -19,7 +19,10 @@ for path in (REPO_ROOT, RESOURCES_PATH):
         sys.path.insert(0, path)
 
 from generators.compose_generator import generate_compose  # noqa: E402
-from generators.config_loader import _validate_database  # noqa: E402
+from generators.config_loader import (  # noqa: E402
+    _validate_database,
+    _validate_read_only_settings,
+)
 from generators.pg_hba_generator import hba_filename, render_hba  # noqa: E402
 from odoo_cli.core.actions.db_access import (  # noqa: E402
     database_grant_sql,
@@ -163,6 +166,38 @@ class RoleSqlTest(unittest.TestCase):
         self.assertIn("statement_timeout = '5min'", sql)
         self.assertIn('GRANT "readonly_access" TO "ro_acme";', sql)
         self.assertNotIn("SUPERUSER ", sql.replace("NOSUPERUSER", ""))
+
+
+class ConfigurableTest(unittest.TestCase):
+    """Per-instance limits and extra hidden tables (instances.json)."""
+
+    def test_limits_reach_the_role(self):
+        sql = role_sql("ro_acme", "x", "readonly_access", 20, "30min")
+        self.assertIn("CONNECTION LIMIT 20", sql)
+        self.assertIn("statement_timeout = '30min'", sql)
+
+    def test_extra_tables_are_closed_too(self):
+        sql = database_grant_sql("ro_acme", ["app_acme"], ["acme_bank_api"])
+        self.assertIn("'acme_bank_api'", sql)
+        self.assertIn("'ir_config_parameter'", sql)
+
+    def test_valid_settings(self):
+        _validate_read_only_settings("acme", {
+            "read_only_connection_limit": 10,
+            "read_only_statement_timeout": "15min",
+            "read_only_exclude_tables": ["acme_bank_api"],
+        })
+
+    def test_values_that_would_reach_sql_are_rejected(self):
+        for bad in (
+            {"read_only_connection_limit": "5; DROP"},
+            {"read_only_connection_limit": 0},
+            {"read_only_statement_timeout": "5min'; --"},
+            {"read_only_exclude_tables": ["x; drop table y"]},
+            {"read_only_exclude_tables": "acme_bank_api"},
+        ):
+            with self.assertRaises(ValueError, msg=bad):
+                _validate_read_only_settings("acme", bad)
 
 
 if __name__ == "__main__":
