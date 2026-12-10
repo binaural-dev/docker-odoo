@@ -169,6 +169,33 @@ class DevModeCommandFlagTest(unittest.TestCase):
         )
 
 
+class NginxHttpPortTest(unittest.TestCase):
+    """Port 80 is published only by checkouts without production instances."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="test_compose_nginx80_")
+        self.dockerfile_map = {"17.0": ".resources/17.Dockerfile"}
+
+    def _generate(self, config):
+        path = generate_compose(self.tmpdir, config, self.dockerfile_map)
+        with open(path) as f:
+            return f.read()
+
+    def test_development_checkout_publishes_port_80(self):
+        content = self._generate(_sample_config())
+        self.assertIn('- "80:80"', content)
+        self.assertIn('- "8069:8069"', content)
+
+    def test_production_checkout_leaves_port_80_free(self):
+        """A staging checkout on the same server also wants 80; when both
+        published it, the second nginx stayed in "Created" forever."""
+        config = _sample_config()
+        config["instances"]["acme"]["production"] = True
+        content = self._generate(config)
+        self.assertNotIn('- "80:80"', content)
+        self.assertIn('- "8069:8069"', content)
+
+
 class NginxGeneratorServiceNameTest(unittest.TestCase):
     """nginx must proxy to service names, not the removed container_name."""
 
