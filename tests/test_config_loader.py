@@ -154,5 +154,36 @@ class ResolveDbBootstrapCredsTest(unittest.TestCase):
         )
 
 
+
+class DatabaseInstanceNameClashTest(unittest.TestCase):
+    """A managed database named like an instance duplicates the
+    '<name>-data' volume in the generated compose file."""
+
+    def _config(self, db_name, **db_extra):
+        return {
+            "odoo_configs": {"base": {}},
+            "databases": {db_name: {
+                "postgres_version": 16, "port": 5432,
+                "user": "odoo", "password": "odoo", **db_extra,
+            }},
+            "instances": {"acme": {
+                "odoo_version": "17.0", "external_port": 8069,
+                "database": db_name, "odoo_config": "base",
+            }},
+        }
+
+    def test_same_name_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "acme-data"):
+            _validate_config(self._config("acme"))
+
+    def test_external_database_may_share_the_name(self):
+        _validate_config(
+            self._config("acme", create_container=False, host="10.0.0.1")
+        )
+
+    def test_distinct_names_pass(self):
+        _validate_config(self._config("acme-pg"))
+
+
 if __name__ == "__main__":
     unittest.main()
