@@ -170,7 +170,7 @@ class DevModeCommandFlagTest(unittest.TestCase):
 
 
 class NginxHttpPortTest(unittest.TestCase):
-    """Port 80 is published only by checkouts without production instances."""
+    """Port 80 stays published unless instances.json turns it off."""
 
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp(prefix="test_compose_nginx80_")
@@ -181,16 +181,19 @@ class NginxHttpPortTest(unittest.TestCase):
         with open(path) as f:
             return f.read()
 
-    def test_development_checkout_publishes_port_80(self):
-        content = self._generate(_sample_config())
+    def test_published_by_default_even_in_production(self):
+        """Other servers reach production at http://<server>/: changing
+        that by default would cut them off on their next build."""
+        config = _sample_config()
+        config["instances"]["acme"]["production"] = True
+        content = self._generate(config)
         self.assertIn('- "80:80"', content)
         self.assertIn('- "8069:8069"', content)
 
-    def test_production_checkout_leaves_port_80_free(self):
-        """A staging checkout on the same server also wants 80; when both
-        published it, the second nginx stayed in "Created" forever."""
+    def test_turned_off_for_a_second_checkout_on_the_same_server(self):
+        """Two checkouts publishing 80 left the second nginx in "Created"."""
         config = _sample_config()
-        config["instances"]["acme"]["production"] = True
+        config["nginx"] = {"publish_port_80": False}
         content = self._generate(config)
         self.assertNotIn('- "80:80"', content)
         self.assertIn('- "8069:8069"', content)
