@@ -330,11 +330,11 @@ def _nginx_service(config):
         '      - "host.docker.internal:host-gateway"',
         "    ports:",
     ]
-    # Port 80 only serves the <instance>.local names, a development
-    # convenience. A checkout with production instances is reached by IP and
-    # external_port, and publishing 80 there collides with any other checkout
-    # on the same server: the second nginx never starts.
-    if not any(is_production_instance(i) for i in config["instances"].values()):
+    # Port 80 serves the <instance>.local names and http://<server>/. Two
+    # checkouts on one server can't both publish it (the second nginx never
+    # starts), so one of them turns it off with "nginx": {"publish_port_80":
+    # false} in instances.json.
+    if config.get("nginx", {}).get("publish_port_80", True):
         lines.append('      - "80:80"')
     for port in all_ports:
         lines.append(f'      - "{port}:{port}"')

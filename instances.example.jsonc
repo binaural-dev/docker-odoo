@@ -134,6 +134,9 @@
       }
     }
   },
+  "nginx": {
+    "publish_port_80": true                    // false si otro checkout del mismo servidor ya usa el 80 (si no, su nginx no arranca)
+  },
   "pgadmin": {
     "enabled": false,                          // Habilita o deshabilita el servicio pgAdmin
     "port": 5050,                              // Puerto en el host para acceder a pgAdmin

@@ -160,6 +160,10 @@ def _validate_config(config, require_instances=True):
     if require_instances and not config["instances"]:
         raise ValueError("Debe haber al menos una instancia definida")
 
+    nginx_conf = config.get("nginx", {})
+    if not isinstance(nginx_conf.get("publish_port_80", True), bool):
+        raise ValueError("'nginx.publish_port_80' debe ser true/false")
+
     # Validate each database
     for db_name, db_conf in config["databases"].items():
         _validate_database(db_name, db_conf)
