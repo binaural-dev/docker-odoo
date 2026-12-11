@@ -60,7 +60,7 @@ def generate_compose(base_path, config, dockerfile_map):
     managed_dbs = get_managed_databases(config)
     for db_name, db_conf in managed_dbs.items():
         lines += _db_service(db_name, db_conf, project)
-    write_hba_files(base_path, managed_dbs)
+    write_hba_files(base_path, config)
 
     # --- Odoo instance services ---
     mailhog_conf = config.get("mailhog", {}) if config.get("mailhog", {}).get("enabled", False) else None

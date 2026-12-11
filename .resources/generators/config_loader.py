@@ -179,6 +179,7 @@ def _validate_config(config, require_instances=True):
                 f"(ej. '{name}-pg') y su referencia en 'database' de la instancia."
             )
 
+    _validate_db_access_roles(config)
     _validate_cron_dbfilter_isolation(config)
 
 
@@ -267,7 +268,7 @@ def _validate_instance(inst_name, inst_conf, config):
             f"no {inst_conf['production']!r}"
         )
 
-    _validate_read_only_settings(inst_name, inst_conf)
+    _validate_db_access(inst_name, inst_conf, config)
 
     odoo_conf = resolve_instance_config(inst_conf, config)
     if odoo_conf.get("dev_mode", False) and is_production_instance(inst_conf):
@@ -285,31 +286,162 @@ def _validate_instance(inst_name, inst_conf, config):
         raise ValueError("Los external_port de las instancias deben ser únicos")
 
 
-def _validate_read_only_settings(inst_name, inst_conf):
-    """Settings of './odoo db-access'. They end up in SQL, so anything but
-    the expected shape is rejected here."""
-    limit = inst_conf.get("read_only_connection_limit")
-    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+# Keys of the first './odoo db-access' (one read-only role per instance),
+# replaced by the "db_access" block.
+_LEGACY_DB_ACCESS_KEYS = (
+    "read_only_user", "read_only_password", "read_only_connection_limit",
+    "read_only_statement_timeout", "read_only_exclude_tables",
+)
+_DB_ACCESS_KEYS = {
+    "access", "databases", "allow_cidrs", "password",
+    "connection_limit", "statement_timeout", "exclude_tables",
+}
+_READ_ONLY_ONLY_KEYS = ("statement_timeout", "exclude_tables")
+# Odoo accepts these characters in a database name; anything else would
+# also need quoting in pg_hba.conf.
+_DB_NAME_RE = re.compile(r"[A-Za-z0-9_.-]+")
+_ROLE_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
+def _validate_db_access(inst_name, inst_conf, config):
+    """The "db_access" block: the Postgres users './odoo db-access' keeps in
+    the database. Everything here ends up in SQL or in pg_hba.conf, so
+    anything but the expected shape is rejected."""
+    legacy = [k for k in _LEGACY_DB_ACCESS_KEYS if k in inst_conf]
+    if legacy:
+        role = inst_conf.get("read_only_user") or read_only_role_name(inst_name)
         raise ValueError(
-            f"Instancia '{inst_name}': 'read_only_connection_limit' debe ser un entero >= 1"
+            f"Instancia '{inst_name}': {', '.join(legacy)} ya no se usan. Los "
+            f"usuarios se declaran en \"db_access\", por ejemplo:\n"
+            f"  \"db_access\": {{\"{role}\": {{\"access\": \"read_only\", "
+            f"\"databases\": [\"<base>\"], \"password\": \"<la actual>\"}}}}"
         )
-    timeout = inst_conf.get("read_only_statement_timeout")
-    if timeout is not None and not (
-        isinstance(timeout, str) and re.fullmatch(r"\d+\s*(ms|s|min|h)", timeout)
-    ):
+    users = inst_conf.get("db_access")
+    if users is None:
+        return
+    where = f"Instancia '{inst_name}', db_access"
+    if not isinstance(users, dict):
+        raise ValueError(f"{where}: debe ser un objeto {{\"<rol>\": {{...}}}}")
+
+    db_conf = config["databases"][inst_conf["database"]]
+    service_cidrs = db_conf.get("expose_allow_cidrs")
+    if users and not service_cidrs:
         raise ValueError(
-            f"Instancia '{inst_name}': 'read_only_statement_timeout' debe ser como "
-            f"\"5min\", \"30s\" o \"1h\""
+            f"{where}: el servicio '{inst_conf['database']}' no tiene "
+            f"'expose_allow_cidrs', así que no hay pg_hba que filtre quién entra. "
+            f"Agregá en databases.{inst_conf['database']} \"expose_host_port\": "
+            f"true, \"expose_bind_ip\" y \"expose_allow_cidrs\"."
         )
-    tables = inst_conf.get("read_only_exclude_tables")
-    if tables is not None and not (
-        isinstance(tables, list)
-        and all(isinstance(t, str) and re.fullmatch(r"[a-z_][a-z0-9_]*", t) for t in tables)
-    ):
+    db_filter = resolve_instance_config(inst_conf, config).get("db_filter") or ""
+    if users and not has_fixed_db_filter(db_filter):
         raise ValueError(
-            f"Instancia '{inst_name}': 'read_only_exclude_tables' debe ser una lista "
-            f"de nombres de tabla (minúsculas, números y '_')"
+            f"{where}: la instancia necesita un db_filter propio y fijo para "
+            f"saber qué bases son suyas. Definilo en su overwrite_odoo_config."
         )
+    service_networks = [ipaddress.ip_network(c, strict=False) for c in service_cidrs or ()]
+
+    for role, spec in users.items():
+        at = f"{where}.{role}"
+        if not isinstance(role, str) or not _ROLE_RE.fullmatch(role):
+            raise ValueError(
+                f"{where}: '{role}' no es un nombre de rol válido (minúsculas, "
+                f"números y '_', hasta 63)"
+            )
+        if not isinstance(spec, dict):
+            raise ValueError(f"{at}: debe ser un objeto con \"access\" y \"databases\"")
+        unknown = set(spec) - _DB_ACCESS_KEYS
+        if unknown:
+            raise ValueError(f"{at}: claves desconocidas: {', '.join(sorted(unknown))}")
+        access = spec.get("access")
+        if access not in DB_ACCESS_GROUPS:
+            raise ValueError(f"{at}: \"access\" debe ser \"read_only\" o \"full\"")
+        if access != "read_only":
+            for key in _READ_ONLY_ONLY_KEYS:
+                if key in spec:
+                    raise ValueError(f"{at}: '{key}' solo aplica a \"read_only\"")
+
+        databases = spec.get("databases")
+        if not isinstance(databases, list) or not databases:
+            raise ValueError(f"{at}: \"databases\" debe ser una lista con al menos una base")
+        for db in databases:
+            if not isinstance(db, str) or not _DB_NAME_RE.fullmatch(db):
+                raise ValueError(f"{at}: '{db}' no es un nombre de base válido")
+            # Same match as the database listing (Postgres '~', unanchored).
+            if not re.search(db_filter, db):
+                raise ValueError(
+                    f"{at}: la base '{db}' no es de esta instancia (no matchea su "
+                    f"db_filter '{db_filter}')"
+                )
+
+        cidrs = spec.get("allow_cidrs")
+        if cidrs is not None:
+            if not isinstance(cidrs, list) or not cidrs:
+                raise ValueError(f"{at}: \"allow_cidrs\" debe ser una lista de redes")
+            for cidr in cidrs:
+                try:
+                    network = ipaddress.ip_network(cidr, strict=False)
+                except (TypeError, ValueError):
+                    raise ValueError(f"{at}: '{cidr}' no es una red válida") from None
+                if not any(
+                    network.version == allowed.version and network.subnet_of(allowed)
+                    for allowed in service_networks
+                ):
+                    raise ValueError(
+                        f"{at}: '{cidr}' no está dentro de expose_allow_cidrs del "
+                        f"servicio ({', '.join(service_cidrs)})"
+                    )
+
+        password = spec.get("password")
+        if password is not None and (not isinstance(password, str) or not password):
+            raise ValueError(f"{at}: \"password\" debe ser un texto no vacío")
+        limit = spec.get("connection_limit")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+            raise ValueError(f"{at}: \"connection_limit\" debe ser un entero >= 1")
+        timeout = spec.get("statement_timeout")
+        if timeout is not None and not (
+            isinstance(timeout, str) and re.fullmatch(r"\d+\s*(ms|s|min|h)", timeout)
+        ):
+            raise ValueError(
+                f"{at}: \"statement_timeout\" debe ser como \"5min\", \"30s\" o \"1h\""
+            )
+        tables = spec.get("exclude_tables")
+        if tables is not None and not (
+            isinstance(tables, list)
+            and all(isinstance(t, str) and re.fullmatch(r"[a-z_][a-z0-9_]*", t) for t in tables)
+        ):
+            raise ValueError(
+                f"{at}: \"exclude_tables\" debe ser una lista de nombres de tabla "
+                f"(minúsculas, números y '_')"
+            )
+
+
+def _validate_db_access_roles(config):
+    """Roles belong to the whole Postgres cluster: two instances sharing a
+    service can't declare the same one, nor take a role Odoo already uses."""
+    for db_name, db_conf in config["databases"].items():
+        reserved = {
+            "postgres", READ_ONLY_GROUP, READ_WRITE_GROUP,
+            db_conf.get("user"), resolve_db_bootstrap_creds(db_conf)[0],
+        }
+        seen = {}
+        for inst_name, inst_conf in config["instances"].items():
+            if inst_conf.get("database") != db_name:
+                continue
+            reserved.add(resolve_instance_db_creds(inst_conf, db_conf)[0])
+            for role in inst_conf.get("db_access") or {}:
+                if role in seen:
+                    raise ValueError(
+                        f"El rol '{role}' está declarado en db_access de "
+                        f"'{seen[role]}' y de '{inst_name}', que comparten el "
+                        f"servicio '{db_name}'. Cada rol va en una sola instancia."
+                    )
+                seen[role] = inst_name
+        for role, inst_name in seen.items():
+            if role in reserved:
+                raise ValueError(
+                    f"Instancia '{inst_name}', db_access: '{role}' ya lo usa Odoo "
+                    f"o Postgres en el servicio '{db_name}'. Elegí otro nombre."
+                )
 
 
 def _validate_cron_dbfilter_isolation(config):
@@ -510,10 +642,35 @@ def read_only_role_name(name):
     return "ro_" + re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
-# NOLOGIN group every read-only role belongs to. pg_hba.conf names it
-# ("+readonly_access") instead of each role, so granting or revoking access
-# never needs a rebuild of the service.
+def full_access_role_name(name):
+    """Full-access Postgres role for the instance (``./odoo db-access``)."""
+    return "rw_" + re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+# NOLOGIN groups the db-access roles belong to. pg_hba.conf lets each role in
+# only to its declared databases, then rejects both groups everywhere else.
 READ_ONLY_GROUP = "readonly_access"
+READ_WRITE_GROUP = "readwrite_access"
+DB_ACCESS_GROUPS = {"read_only": READ_ONLY_GROUP, "full": READ_WRITE_GROUP}
+
+
+def has_fixed_db_filter(db_filter):
+    """A db_filter that names the instance's own databases: not missing,
+    not '*', and without the per-request %h/%d placeholders."""
+    return bool(db_filter) and db_filter != "*" and "%h" not in db_filter and "%d" not in db_filter
+
+
+def db_access_users(config, db_name):
+    """Declared db-access roles of every instance on service ``db_name``:
+    ``{role: spec}`` with ``allow_cidrs`` resolved to the service's."""
+    cidrs = config["databases"][db_name].get("expose_allow_cidrs") or []
+    users = {}
+    for inst_conf in config["instances"].values():
+        if inst_conf.get("database") != db_name:
+            continue
+        for role, spec in (inst_conf.get("db_access") or {}).items():
+            users[role] = {**spec, "allow_cidrs": spec.get("allow_cidrs") or list(cidrs)}
+    return users
 
 
 def dedicated_db_filter(name):

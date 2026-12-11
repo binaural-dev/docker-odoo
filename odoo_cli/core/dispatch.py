@@ -314,7 +314,7 @@ def dispatch(
             args.instance = prompt_for_instance(runner, config, "db-access")
         db_access(
             runner, config, args.instance, base_path,
-            revoke=getattr(args, "revoke", False),
+            apply=getattr(args, "apply", False),
         )
 
     elif args.action == "update":

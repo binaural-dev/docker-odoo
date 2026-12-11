@@ -110,7 +110,12 @@ def update(
 
     With a specific ``dbname``, delegates straight to
     :func:`bash_update_modules`.
+
+    Databases without an Odoo schema are never updated (skipped in the
+    fan-out, refused when named): Odoo would initialize itself inside them.
     """
+    from odoo_cli.core.instance import is_odoo_database
+
     if dbname.strip().lower() == "all":
         from odoo_cli.core.instance import get_databases
 
@@ -120,6 +125,14 @@ def update(
                 "No se encontraron bases de datos para actualizar."
             )
             sys.exit(1)
+
+        foreign = [db for db in databases if is_odoo_database(config, instance, db) is False]
+        if foreign:
+            runner.warn(
+                "\n⚠️  Se saltean (no son bases de Odoo, actualizarlas instalaría "
+                "Odoo adentro): " + ", ".join(foreign)
+            )
+        databases = [db for db in databases if db not in foreign]
 
         failures: list[tuple[str, int]] = []
         for db_name in databases:
@@ -137,6 +150,14 @@ def update(
                 runner.error(f"  - {db_name} (exit code: {code})")
             sys.exit(1)
     else:
+        if is_odoo_database(config, instance, dbname) is False:
+            runner.error(
+                f"\n❌ '{dbname}' no es una base de Odoo (no tiene "
+                f"ir_module_module). Actualizarla instalaría Odoo adentro, al "
+                f"lado de las tablas de la otra aplicación: no se toca. Si es "
+                f"otra base, elegila con './odoo update {instance}'."
+            )
+            sys.exit(1)
         bash_update_modules(
             runner, config, instance, dbname, modules, force_all=force_all
         )

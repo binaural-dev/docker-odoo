@@ -222,6 +222,42 @@ def get_databases(config: dict, instance: str) -> list[str]:
     return []
 
 
+def is_odoo_database(config: dict, instance: str, dbname: str) -> bool | None:
+    """Whether ``dbname`` already holds an Odoo schema (``ir_module_module``).
+
+    A database of another application can share the Postgres service (a
+    client's own app next to Odoo). Running ``odoo -u`` or
+    ``click-odoo-update --update-all`` on it does not fail: Odoo
+    *initializes* itself there, creating its ~130 tables next to the
+    client's. Returns ``None`` when it can't tell (container down, no
+    access), so the caller doesn't block on a failed check.
+    """
+    from generators.config_loader import (
+        get_db_host,
+        get_db_internal_port,
+        resolve_db_config,
+        resolve_instance_db_creds,
+    )
+
+    inst_conf = config["instances"][instance]
+    db_conf = resolve_db_config(inst_conf, config)
+    db_user, db_password = resolve_instance_db_creds(inst_conf, db_conf)
+    result = subprocess.run(
+        [
+            "docker", "compose", "-f", _COMPOSE_FILE, "exec", "-T",
+            "-e", f"PGPASSWORD={db_password}", f"odoo-{instance}",
+            "psql", "--host", get_db_host(inst_conf["database"], db_conf),
+            "--port", str(get_db_internal_port(db_conf)), "-U", db_user,
+            "-d", dbname, "-At", "-c",
+            "SELECT to_regclass('public.ir_module_module') IS NOT NULL;",
+        ],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() == "t"
+
+
 def get_users(config: dict, instance: str, dbname: str) -> list[str]:
     """Fetch active user logins from a specific database.
 

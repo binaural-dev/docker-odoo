@@ -359,17 +359,18 @@ def _build_parser() -> argparse.ArgumentParser:
     # db-access
     p = subparsers.add_parser(
         "db-access",
-        help="Da (o quita) acceso de solo lectura a las bases de una instancia",
+        help="Usuarios de Postgres para el cliente, declarados en instances.json",
         description=(
-            "Crea un rol de Postgres de solo lectura para las bases que "
-            "matchean el db_filter de la instancia (para BI o reportes del "
-            "cliente), sin acceso a contraseñas, API keys ni credenciales. "
-            "Guarda read_only_user/read_only_password en instances.json.\n\n"
-            "Para que se conecten desde su red, el servicio de Postgres "
-            "necesita expose_host_port, expose_bind_ip y expose_allow_cidrs "
-            "en instances.json (solo esas redes, solo por SSL).\n\n"
-            "Reinicia unos segundos el contenedor de Postgres. "
-            "Ejemplo: ./odoo db-access bufalinda-release"
+            "Muestra los usuarios de Postgres declarados en el bloque "
+            "db_access de la instancia y su estado, y ofrece agregar uno "
+            "(solo lectura o permiso total), quitarlo o aplicar el JSON. "
+            "Cada usuario entra solo a sus 'databases', desde las redes del "
+            "servicio (expose_allow_cidrs) y por SSL.\n\n"
+            "Con --apply aplica instances.json tal como está (por ejemplo, "
+            "después de editarlo a mano): crea lo que falta, ajusta lo que "
+            "existe y, previa confirmación, borra lo que ya no está declarado.\n\n"
+            "Aplicar reinicia unos segundos el contenedor de Postgres. "
+            "Ejemplo: ./odoo db-access bufalinda-release --apply"
         ),
     )
     p.add_argument(
@@ -377,8 +378,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Nombre de instancia (opcional: sin esto se elige de un menú)",
     )
     p.add_argument(
-        "--revoke", action="store_true", default=False,
-        help="Quitar el acceso: borra el rol y sus credenciales",
+        "--apply", action="store_true", default=False,
+        help="Aplicar db_access de instances.json sin pasar por el menú",
     )
 
     # update

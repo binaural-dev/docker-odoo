@@ -27,7 +27,7 @@ tocar Docker.
 | `fix-files [instancia]` | opcional* | `chown -R odoo:odoo` sobre el filestore |
 | `psql [instancia] [-d db]` | opcional* | Conecta a psql dentro del contenedor Odoo |
 | `pw [instancia] [-d db] [-l login] [-p pass]` | opcional* | Resetea contraseña de un usuario |
-| `db-access [instancia] [--revoke]` | opcional* | Usuario de Postgres de solo lectura (BI del cliente), sin acceso a claves |
+| `db-access [instancia] [--apply]` | opcional* | Usuarios de Postgres para el cliente (solo lectura o permiso total), declarados en `instances.json` |
 | `update [instancia] [-d db\|all] [-m mods]` | opcional* | `odoo -u <mods> -d <db> --stop-after-init` |
 | `init [instancia]` | opcional | Reporta qué `addons` faltan en disco (no clona) |
 | `new [nombre] [repo] [branch] [version]` | — | Wizard: clona repo del cliente + registra la instancia |
@@ -152,37 +152,80 @@ host), conectando a `db-<nombre>:5432` por la red interna.
 
 ---
 
-### `db-access [instancia] [--revoke]`
+### `db-access [instancia] [--apply]`
 
-Le da al cliente un usuario de Postgres **de solo lectura** sobre las bases
-que matchean el `db_filter` de la instancia, para BI o reportes. Guarda
-`read_only_user` / `read_only_password` en la instancia de
-`instances.json` (el usuario es `ro_<instancia>`).
+Usuarios de Postgres para el cliente. **Todo usuario se declara en
+`instances.json`**, en el bloque `db_access` de su instancia; el comando
+solo hace que la base coincida con lo declarado.
+
+```jsonc
+"bufalinda-release": {
+  ...
+  "db_access": {
+    "ro_bufalinda_release": {
+      "access": "read_only",              // "read_only" o "full"
+      "databases": ["release-bufalinda"],  // obligatorio: a qué bases entra
+      "allow_cidrs": ["192.168.10.0/23"],  // opcional: por defecto, todas las de expose_allow_cidrs
+      "password": "...",                   // opcional: si falta, el comando la genera y la guarda
+      "connection_limit": 5,               // opcional
+      "statement_timeout": "5min",         // opcional, solo read_only
+      "exclude_tables": []                 // opcional, solo read_only
+    },
+    "rw_bufalinda_release": { "access": "full", "databases": ["release-bufalinda"] }
+  }
+}
+```
+
+Dos formas de usarlo:
+
+- `./odoo db-access [instancia]`: muestra los usuarios del servicio y su
+  estado (aplicado, falta crear, difiere del JSON, no declarado) y ofrece
+  **agregar** uno (tipo, nombre `ro_`/`rw_<instancia>` y bases), **quitar**
+  uno o **aplicar**. Agregar y quitar escriben `instances.json` (con copia
+  en `instances.json.bak`) y después aplican.
+- `./odoo db-access <instancia> --apply`: aplica `instances.json` tal como
+  está, por ejemplo después de editarlo a mano. Crea lo que falta y vuelve
+  a poner contraseña, límites y permisos de lo que existe (se puede correr
+  las veces que haga falta). Los usuarios que ya no figuran en ningún
+  `db_access` del servicio se borran **solo si confirmás**; lo que hayan
+  creado pasa al dueño de cada base.
+
+Aplicar necesita el bootstrap: reinicia unos segundos el contenedor de
+Postgres (igual que `provision-role`). Ver el estado no reinicia nada.
+
+**A qué bases entra cada usuario:** las de `databases`, y solo esas.
+Tienen que ser de la instancia (matchear su `db_filter`), así que la base
+de otra aplicación que comparte el servicio no se puede declarar por
+error. Se hace cumplir dos veces: el `pg_hba` deja entrar a cada usuario
+solo a sus bases (a cualquier otra lo rechaza al conectar) y solo recibe
+`CONNECT` sobre ellas.
+
+**`read_only`** (BI, reportes):
 
 - Lee todas las tablas, incluidas las que se creen después, **menos** las
   que guardan secretos: `ir_config_parameter`, API keys, TOTP, sesiones,
   credenciales de correo, pagos e IAP, certificados, y las columnas
   `password`/`totp_secret` de `res_users`. Si después se instala un módulo
-  con tablas de credenciales, volver a correr el comando.
-- Cada sesión es de solo lectura, corta consultas de más de 5 minutos y
-  admite hasta 5 conexiones a la vez.
-- Crear el rol necesita el bootstrap: reinicia unos segundos el contenedor
-  de Postgres (igual que `provision-role`).
-- `--revoke` borra el rol y sus credenciales.
+  con tablas de credenciales, volver a correr `--apply`.
+- `exclude_tables` suma tablas a las que ya se ocultan, por ejemplo las de
+  una integración propia del cliente que guarda claves.
+- Cada sesión es de solo lectura, corta consultas de más de
+  `statement_timeout` (5 minutos) y admite hasta `connection_limit` (5)
+  conexiones a la vez.
 - No sirve para respaldos completos: `pg_dump` con este usuario falla en
   las tablas que tiene cerradas. Los respaldos salen de `./odoo backup`.
 
-Opcional, en la instancia de `instances.json` (después, volver a correr
-`./odoo db-access <instancia>`):
+**`full`** (permiso total):
 
-```json
-"read_only_connection_limit": 10,
-"read_only_statement_timeout": "15min",
-"read_only_exclude_tables": ["mi_integracion_credenciales"]
-```
-
-`read_only_exclude_tables` suma tablas a las que ya se ocultan, por
-ejemplo las de una integración propia del cliente que guarda claves.
+- Puede todo lo que puede Odoo en sus bases: leer, escribir y cambiar la
+  estructura. Hereda el rol de la instancia sin poder convertirse en él;
+  no es superusuario ni crea roles o bases.
+- Necesita que la instancia tenga su propio rol (`./odoo provision-role`)
+  y Postgres 16 o más nuevo.
+- Odoo hace todo a través de su ORM (reglas, cálculos, secuencias,
+  asientos, auditoría). Escribir o cambiar tablas a mano saltea todo eso
+  y puede dejar datos inconsistentes o romper actualizaciones: avisarle al
+  cliente.
 
 Para que se conecten desde su red, el servicio de Postgres tiene que estar
 publicado. En `databases.<servicio>`:
@@ -197,15 +240,16 @@ publicado. En `databases.<servicio>`:
   red interna), no en todas.
 - `expose_allow_cidrs`: `./odoo build` genera un `pg_hba` propio del
   servicio y prende SSL. Desde esas redes entran **solo** los usuarios de
-  `db-access` y **solo por SSL** (`sslmode=require`). Cualquier otro
+  `db_access`, cada uno a sus bases y **solo por SSL** (`sslmode=require`). Cualquier otro
   usuario, incluido el de Odoo, solo entra desde la red de Docker.
 
 La primera vez, después de `./odoo build`, recrear el contenedor de
 Postgres para que tome el puerto, el `pg_hba` y el SSL:
 `docker compose -f docker-compose.generated.yml up -d --no-deps db-<servicio>`.
 
-Si después solo cambian las redes de `expose_allow_cidrs`, alcanza con
-`./odoo build` y recargar la configuración, **sin reiniciar**:
+Si después solo cambian las redes de `expose_allow_cidrs` o algún
+`db_access`, alcanza con `./odoo build` y recargar la configuración, **sin
+reiniciar** (`--apply` ya la recarga sola):
 `docker compose -f docker-compose.generated.yml kill -s HUP db-<servicio>`.
 
 El certificado es autofirmado: `sslmode=require` cifra pero no verifica el
@@ -226,6 +270,10 @@ contenedor.
 - Sin `-m`: te pregunta módulos (o usá `all` para actualizar todo).
 - No pisa el puerto 8069 real: usa `--http-port 9999` mientras corre el
   update, para no chocar con la instancia si sigue arriba.
+- Nunca actualiza una base sin esquema de Odoo (sin `ir_module_module`),
+  por ejemplo la de otra aplicación del cliente en el mismo Postgres: con
+  `-d all` la saltea y avisa, y nombrada con `-d` se niega. `odoo -u` y
+  `--update-all` no fallan sobre esas bases: instalan Odoo adentro.
 
 ### `pw [instancia] [-d db] [-l login] [-p password]`
 
