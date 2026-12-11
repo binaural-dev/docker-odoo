@@ -105,6 +105,26 @@ _INSTANCE_AWARE_ACTIONS = {
 }
 
 
+def _check_enabled_instance(runner: "Runner", config: dict, base_path: str, instance: str) -> None:
+    """Stop with the cause and the fix when ``instance`` isn't among the
+    enabled ones, instead of a KeyError deep inside the action."""
+    if instance in config["instances"]:
+        return
+    from generators.config_loader import load_full_config
+
+    if instance in load_full_config(base_path)["instances"]:
+        runner.error(
+            f"Error: '{instance}' está deshabilitada en instances.json. "
+            f"Actívala con './odoo enable {instance}' y vuelve a correr el comando."
+        )
+    else:
+        runner.error(
+            f"Error: instancia '{instance}' no existe en instances.json. "
+            f"Habilitadas: {', '.join(sorted(config['instances'])) or 'ninguna'}"
+        )
+    sys.exit(1)
+
+
 def _resolve_instance(runner: "Runner", config: dict, args: "Namespace") -> str | None:
     """Pick the instance for ``args.action``.
 
@@ -191,6 +211,10 @@ def dispatch(
 
     if args.action in _INSTANCE_AWARE_ACTIONS and not _skip_instance:
         args.instance = _resolve_instance(runner, config, args)
+        # "all" (update) and "remove" (psql remove <instance>) are keywords,
+        # not instance names.
+        if args.instance and args.instance not in ("all", "remove"):
+            _check_enabled_instance(runner, config, base_path, args.instance)
 
     if args.action == "build":
         build_odoo(

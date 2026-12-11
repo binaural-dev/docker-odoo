@@ -423,6 +423,10 @@ def _volumes(config):
     if pgadmin_conf.get("enabled", False):
         lines.append("  pgadmin-data:")
 
+    if len(lines) == 1:
+        # With every instance disabled there is nothing to declare, and an
+        # empty "volumes:" (null) makes docker compose reject the whole file.
+        return []
     lines.append("")
     return lines
 

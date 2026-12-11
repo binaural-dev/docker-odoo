@@ -75,6 +75,13 @@ docker_exec() {
   docker compose -f "$COMPOSE_FILE" exec -T "$ODOO_CONTAINER" "$@"
 }
 
+# Only for installing coverage: pip needs root, but Odoo itself must keep
+# running as the image's user so the files it writes (filestore, sessions,
+# .coverage) stay writable by the real instance afterwards.
+docker_exec_root() {
+  docker compose -f "$COMPOSE_FILE" exec -T -u root "$ODOO_CONTAINER" "$@"
+}
+
 # ── Dynamic database name ────────────────────────────────────────────────────
 if [[ -z "$DB_NAME" ]]; then
   DB_NAME="cov_$(date +%Y%m%d_%H%M%S)"
@@ -142,8 +149,18 @@ echo ""
 mkdir -p coverage_data
 TEST_LOG="coverage_data/last_test_run.log"
 
+# HttpCase/tours need Odoo's HTTP server, so it stays on, on a random port
+# that doesn't collide with the instance already running in the container.
+HTTP_PORT=$((20000 + RANDOM % 30000))
+GEVENT_PORT=$((HTTP_PORT + 1))
+
+docker_exec_root bash -c "
+  python3 -m coverage --version >/dev/null 2>&1 || \
+    python3 -m pip install --break-system-packages coverage >/dev/null 2>&1 || \
+    python3 -m pip install coverage >/dev/null 2>&1
+"
+
 docker_exec bash -c "
-  pip3 show coverage >/dev/null 2>&1 || pip3 install coverage >/dev/null 2>&1
   python3 -m coverage erase
   python3 -m coverage run --rcfile=$COVERAGERC_PATH --source=$SOURCE_PATHS /usr/bin/odoo \
     --without-demo=True \
@@ -151,14 +168,24 @@ docker_exec bash -c "
     -d $DB_NAME \
     -i $MODULE_NAMES \
     --test-tags=$TEST_TAGS \
+    --db-filter=.* \
+    --max-cron-threads=0 \
+    --http-port=$HTTP_PORT \
+    --gevent-port=$GEVENT_PORT \
     --log-level=test \
     --log-handler=odoo.tests:DEBUG \
-    --workers 0 \
-    --http-port 9999
+    --workers 0
   echo \$? > /tmp/coverage_exit
 " 2>&1 | tee "$TEST_LOG"
 
 EXIT_CODE=$(docker_exec cat /tmp/coverage_exit 2>/dev/null || echo 1)
+
+# Verificar qué módulos pedidos quedaron realmente instalados (si Odoo
+# falló durante -i antes de correr los tests, coverage da 0% falso).
+NOT_INSTALLED=$(docker_exec bash -c "
+  PGPASSWORD=$DB_PASSWORD psql -U $DB_USER -d \"$DB_NAME\" -Atc \
+    \"SELECT name FROM ir_module_module WHERE name IN ('${MODULE_NAMES//,/\',\'}') AND state != 'installed' ORDER BY name;\" 2>/dev/null
+" || true)
 
 echo ""
 echo "📊 Reporte de cobertura:"
@@ -197,6 +224,12 @@ if [[ "$EXIT_CODE" != "0" ]]; then
   echo "   Log completo: $TEST_LOG"
 fi
 
-if [[ "$COV_EXIT" -ne 0 || "$EXIT_CODE" != "0" ]]; then
+if [[ -n "$NOT_INSTALLED" ]]; then
+  echo "❌ Módulos que NO llegaron a instalarse (la cobertura 0% puede ser por fallo de instalación):"
+  echo "$NOT_INSTALLED" | sed 's/^/     - /'
+  echo "   Log completo: $TEST_LOG"
+fi
+
+if [[ "$COV_EXIT" -ne 0 || "$EXIT_CODE" != "0" || -n "$NOT_INSTALLED" ]]; then
   exit 1
 fi
