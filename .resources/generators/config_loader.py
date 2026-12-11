@@ -160,10 +160,6 @@ def _validate_config(config, require_instances=True):
     if require_instances and not config["instances"]:
         raise ValueError("Debe haber al menos una instancia definida")
 
-    nginx_conf = config.get("nginx", {})
-    if not isinstance(nginx_conf.get("publish_port_80", True), bool):
-        raise ValueError("'nginx.publish_port_80' debe ser true/false")
-
     # Validate each database
     for db_name, db_conf in config["databases"].items():
         _validate_database(db_name, db_conf)
@@ -171,6 +167,17 @@ def _validate_config(config, require_instances=True):
     # Validate each instance
     for inst_name, inst_conf in config["instances"].items():
         _validate_instance(inst_name, inst_conf, config)
+
+    # A managed database and an instance with the same name both get a
+    # "<name>-data" volume in the generated compose file.
+    for name in config["instances"]:
+        db_conf = config["databases"].get(name)
+        if db_conf is not None and db_conf.get("create_container", True):
+            raise ValueError(
+                f"La base de datos y la instancia se llaman igual ('{name}'): "
+                f"ambas generan el volumen '{name}-data'. Renombrá la base "
+                f"(ej. '{name}-pg') y su referencia en 'database' de la instancia."
+            )
 
     _validate_cron_dbfilter_isolation(config)
 
