@@ -33,6 +33,39 @@ from generators.db_bootstrap import (
 # ``docker exec``/``docker cp`` against a container name.
 COMPOSE_FILE = os.path.join(BASE_PATH, "docker-compose.generated.yml")
 
+# "ALTER TABLE public.x OWNER TO y;" and the like, one per line in pg_dump.
+OWNER_STATEMENT = re.compile(r"^ALTER [A-Z ]+ .+ OWNER TO .+;\s*$")
+
+
+def strip_owner_statements(src, dst):
+    """Copy a plain dump without its ``ALTER ... OWNER TO`` lines, like
+    ``pg_restore --no-owner`` (Odoo's own backups are taken that way).
+
+    The dump runs as the instance role, which is not allowed to give objects
+    to another role: since Postgres 16 that needs SET ROLE on it, and the
+    instance role has none on the superuser bootstrap (provision-role takes
+    it away). Without these lines everything ends up owned by the instance
+    role, which is also what per-instance roles want. Lines inside
+    ``COPY ... FROM stdin`` blocks are table data and are left alone.
+
+    Returns how many lines were dropped.
+    """
+    dropped = 0
+    in_copy = False
+    with open(src, "r", encoding="utf-8", errors="surrogateescape") as fin, \
+            open(dst, "w", encoding="utf-8", errors="surrogateescape") as fout:
+        for line in fin:
+            if in_copy:
+                if line.rstrip("\r\n") == "\\.":
+                    in_copy = False
+            elif line.startswith("COPY ") and line.rstrip().endswith("FROM stdin;"):
+                in_copy = True
+            elif OWNER_STATEMENT.match(line):
+                dropped += 1
+                continue
+            fout.write(line)
+    return dropped
+
 
 class RestoreWorkspace:
     def __init__(self, workdir_base):
@@ -739,6 +772,12 @@ class DatabaseRestoreManager:
 
     def restore_dump(self):
         print(f"Iniciando restore de dump.sql en la base '{self.db_name}'")
+
+        stripped = self.local_dump_path + ".noowner"
+        if strip_owner_statements(self.local_dump_path, stripped):
+            os.replace(stripped, self.local_dump_path)
+        else:
+            os.remove(stripped)
 
         self._copy_dump_to_container()
 

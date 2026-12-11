@@ -525,6 +525,30 @@ def _bootstrap_breakglass_enable(
     )
 
 
+def _server_version_num(
+    db_container: str, pg_user: str, pg_password: str
+) -> int:
+    result = subprocess.run(
+        ["docker", "exec", "-e", f"PGPASSWORD={pg_password}", _container_id(db_container),
+         "psql", "-U", pg_user, "-d", "postgres", "-tAc", "SHOW server_version_num;"],
+        capture_output=True, text=True, check=True,
+    )
+    return int(result.stdout.strip())
+
+
+def _drop_set_option(
+    runner: "Runner", db_container: str, bootstrap_user: str,
+    bootstrap_password: str, db_user: str,
+) -> None:
+    """From Postgres 16 a membership also allows ``SET ROLE``, and the
+    bootstrap role is a superuser: the app role could become one. Inherited
+    privileges (owning the bootstrap's tables) are all it needs."""
+    if _server_version_num(db_container, bootstrap_user, bootstrap_password) < 160000:
+        return
+    _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, "postgres",
+             f"REVOKE SET OPTION FOR {_sql_ident(bootstrap_user)} FROM {_sql_ident(db_user)};")
+
+
 def provision_role_sql(runner: "Runner", target: dict) -> list[str]:
     """Do the actual role/ownership/ACL work for one instance, assuming the
     bootstrap role can already log in (caller's responsibility to
@@ -557,6 +581,7 @@ def provision_role_sql(runner: "Runner", target: dict) -> list[str]:
              f"ALTER ROLE {_sql_ident(db_user)} WITH PASSWORD {_sql_literal(db_password)};")
     _pg_exec(runner, db_container, bootstrap_user, bootstrap_password, "postgres",
              f"GRANT {_sql_ident(bootstrap_user)} TO {_sql_ident(db_user)};")
+    _drop_set_option(runner, db_container, bootstrap_user, bootstrap_password, db_user)
 
     list_result = subprocess.run(
         ["docker", "exec", "-e", f"PGPASSWORD={bootstrap_password}", _container_id(db_container),

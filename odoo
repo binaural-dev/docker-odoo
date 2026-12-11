@@ -83,7 +83,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "  Git / submódulos    sync, update-tags, update-tags-bulk, "
             "submodule-status\n"
             "  Cobertura de tests  coverage-status, coverage\n"
-            "  Postgres / roles    provision-role, psql remove, backup, restore\n"
+            "  Postgres / roles    provision-role, db-access, psql remove, backup, restore\n"
             "  Config / infra      new, config, hosts, enable, disable, "
             "validate-instances, tui, apk, agent\n"
             "\n"
@@ -354,6 +354,32 @@ def _build_parser() -> argparse.ArgumentParser:
             "Aprovisionar también instancias que son las únicas de su "
             "servicio de Postgres (por defecto se saltean)"
         ),
+    )
+
+    # db-access
+    p = subparsers.add_parser(
+        "db-access",
+        help="Usuarios de Postgres para el cliente, declarados en instances.json",
+        description=(
+            "Muestra los usuarios de Postgres declarados en el bloque "
+            "db_access de la instancia y su estado, y ofrece agregar uno "
+            "(solo lectura o permiso total), quitarlo o aplicar el JSON. "
+            "Cada usuario entra solo a sus 'databases', desde las redes del "
+            "servicio (expose_allow_cidrs) y por SSL.\n\n"
+            "Con --apply aplica instances.json tal como está (por ejemplo, "
+            "después de editarlo a mano): crea lo que falta, ajusta lo que "
+            "existe y, previa confirmación, borra lo que ya no está declarado.\n\n"
+            "Aplicar reinicia unos segundos el contenedor de Postgres. "
+            "Ejemplo: ./odoo db-access bufalinda-release --apply"
+        ),
+    )
+    p.add_argument(
+        "instance", nargs="?", default=None,
+        help="Nombre de instancia (opcional: sin esto se elige de un menú)",
+    )
+    p.add_argument(
+        "--apply", action="store_true", default=False,
+        help="Aplicar db_access de instances.json sin pasar por el menú",
     )
 
     # update
