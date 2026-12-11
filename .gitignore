@@ -35,3 +35,4 @@ sys
 # Datos de clientes generados localmente (dashboards, métricas). Nunca versionar.
 docs/_generated/
 docs/control-repos.*
+.resources/dbconfigs/pg_hba.*.generated.conf

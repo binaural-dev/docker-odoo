@@ -111,7 +111,7 @@ def bootstrap_breakglass_enable(db_container, bootstrap_user, db_conf, db_name, 
          "-v", f"{volume}:/var/lib/postgresql/data",
          "--entrypoint", "", image,
          "postgres", "--single", "-D", "/var/lib/postgresql/data/pgdata", "postgres"],
-        input=f"ALTER ROLE {bootstrap_user} LOGIN;", text=True,
+        input=f'ALTER ROLE "{bootstrap_user}" LOGIN;', text=True,
     )
     subprocess.run(["docker", "compose", "-f", compose_file, "up", "-d", db_container])
     print("→ Esperando a que el servicio vuelva a estar disponible...")

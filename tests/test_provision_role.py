@@ -325,6 +325,7 @@ class ProvisionRoleSqlQuotingTest(unittest.TestCase):
 
         with patch.object(postgres, "_pg_exec", fake_pg_exec), \
                 patch.object(postgres, "_container_id", lambda name: name), \
+                patch.object(postgres, "_server_version_num", return_value=180000), \
                 patch.object(postgres.subprocess, "run", return_value=_Listed()) as run:
             provision_role_sql(FakeRunner(), target)
 
@@ -332,6 +333,62 @@ class ProvisionRoleSqlQuotingTest(unittest.TestCase):
         self.assertFalse(any(re.search(r"'pa'ss'", sql) for sql in statements))
         listing_sql = run.call_args.args[0][-1]
         self.assertIn("datname ~ '^it''s'", listing_sql)
+
+
+    def test_role_names_keep_their_capitals(self):
+        """A bootstrap role with capitals (POSTGRES_USER keeps them) used to
+        be folded to lowercase and fail with 'role ... does not exist'."""
+        target = {
+            "db_container": "db-v19",
+            "bootstrap_user": "AbC123",
+            "bootstrap_password": "x",
+            "db_user": "app_x",
+            "db_password": "y",
+            "db_filter": "^x$",
+        }
+        statements = []
+
+        def fake_pg_exec(runner, container, user, password, dbname, sql, check=True):
+            statements.append(sql)
+
+        class _Listed:
+            stdout = "x\n"
+
+        with patch.object(postgres, "_pg_exec", fake_pg_exec), \
+                patch.object(postgres, "_container_id", lambda name: name), \
+                patch.object(postgres, "_server_version_num", return_value=180000), \
+                patch.object(postgres.subprocess, "run", return_value=_Listed()):
+            provision_role_sql(FakeRunner(), target)
+
+        self.assertIn('GRANT "AbC123" TO "app_x";', statements)
+        self.assertIn('REVOKE SET OPTION FOR "AbC123" FROM "app_x";', statements)
+        self.assertIn('ALTER DATABASE "x" OWNER TO "app_x";', statements)
+        self.assertFalse(any(re.search(r"(?<!\")AbC123", sql) for sql in statements))
+
+
+class SetOptionTest(unittest.TestCase):
+    """From Postgres 16 the bootstrap membership must not allow SET ROLE
+    (the bootstrap role is a superuser)."""
+
+    def _statements(self, version):
+        statements = []
+
+        def fake_pg_exec(runner, container, user, password, dbname, sql, check=True):
+            statements.append(sql)
+
+        with patch.object(postgres, "_pg_exec", fake_pg_exec), \
+                patch.object(postgres, "_server_version_num", return_value=version):
+            postgres._drop_set_option(FakeRunner(), "db-v19", "boot", "x", "app_x")
+        return statements
+
+    def test_dropped_from_postgres_16(self):
+        self.assertEqual(
+            self._statements(160000), ['REVOKE SET OPTION FOR "boot" FROM "app_x";']
+        )
+
+    def test_left_alone_before_postgres_16(self):
+        """The option does not exist before 16: the REVOKE would fail."""
+        self.assertEqual(self._statements(150004), [])
 
 
 class LauncherFlagTest(unittest.TestCase):
