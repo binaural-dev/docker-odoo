@@ -133,7 +133,7 @@
     }
   },
   "nginx": {
-    "publish_port_80": true                    // false si otro checkout del mismo servidor ya usa el 80 (si no, su nginx no arranca)
+    "http_port": 80                            // null si otro checkout del mismo servidor ya usa el 80 (si no, su nginx no arranca)
   },
   "pgadmin": {
     "enabled": false,                          // Habilita o deshabilita el servicio pgAdmin

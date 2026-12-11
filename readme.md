@@ -238,6 +238,18 @@ Para correr `./odoo build` en un contexto no interactivo (CI, automatización), 
 }
 ```
 
+### `nginx` (opcional)
+
+```json
+{
+  "nginx": {
+    "http_port": 80
+  }
+}
+```
+
+Puerto del host que publica el listener por subdominio de nginx (el `:80` del contenedor). Default `80`. Con `null` no se publica: las instancias siguen accesibles por su `external_port`. Sirve para tener **dos checkouts de docker-odoo en el mismo servidor** (ej. staging y release) sin que ambos peleen por el puerto 80 del host.
+
 ## Estructura de carpetas
 
 ```
