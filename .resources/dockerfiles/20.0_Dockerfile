@@ -77,10 +77,13 @@ RUN ARCH=$(dpkg --print-architecture) && \
     rm -rf /var/lib/apt/lists/* /tmp/chrome.deb
 
     # Install pip packages in a virtual environment
+    # numexpr and bottleneck go in the venv too: apt's python3-pandas (below)
+    # puts NumPy 1.x builds of them in dist-packages, and the venv's pandas
+    # would import those against NumPy 2 and fail with an ImportError.
     RUN apt-get update \
         && apt-get install -y python3-venv \
         && python3 -m venv /opt/venv \
-        && /opt/venv/bin/pip install --no-cache-dir ebaysdk==2.1.5 pdf417gen==0.7.1 ruff==0.4.7 pandas \
+        && /opt/venv/bin/pip install --no-cache-dir ebaysdk==2.1.5 pdf417gen==0.7.1 ruff==0.4.7 pandas numexpr bottleneck \
         && chown -R odoo:odoo /opt/venv
     ENV PATH="/opt/venv/bin:$PATH"
 
