@@ -16,6 +16,7 @@ from generators.config_loader import (
     resolve_db_config,
     get_db_host,
     get_db_internal_port,
+    resolve_instance_db_creds,
 )
 
 
@@ -936,8 +937,9 @@ def main():
     inst_conf = config["instances"][instance]
     db_conf = resolve_db_config(inst_conf, config)
     db_host = get_db_host(inst_conf["database"], db_conf)
-    db_user = db_conf["user"]
-    db_password = db_conf["password"]
+    # El rol dedicado de la instancia (db_user) tiene prioridad sobre el
+    # compartido, que queda en NOLOGIN tras `provision-role`.
+    db_user, db_password = resolve_instance_db_creds(inst_conf, db_conf)
     db_port = get_db_internal_port(db_conf)
     container_name = f"odoo-{instance}"
 
