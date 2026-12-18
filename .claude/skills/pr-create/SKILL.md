@@ -40,7 +40,7 @@ En cualquiera de los dos casos, el push nunca se omite — lo unico condicional 
 
 1. **Rama actual y su estado** — *derivable*. `git branch --show-current`, `git log` para confirmar que hay al menos un commit no pusheado.
 
-2. **Rama base (target del PR)** — *derivable (proponer) + confirmar*. Intentar inferirla buscando, entre las ramas locales/remotas existentes, la que sea prefijo literal del nombre de la rama actual (el componente `origen` de la convencion de `branch-create`). Ejemplo: si la rama actual es `mg_stg_l10n_ve_17.0_add-ta_14363_custom_stock_higea`, buscar si existe `mg_stg_l10n_ve_17.0` como rama y proponerla como base. Si no se puede inferir con confianza, preguntar.
+2. **Rama base (target del PR)** — *derivable (proponer) + confirmar*. Intentar inferirla buscando, entre las ramas locales/remotas existentes, la que sea prefijo literal del nombre de la rama actual (el componente `origen` de la convencion de `branch-create`). Ejemplo: si la rama actual es `mg_stg_l10n_ve_17.0_add-ta_14363_custom_stock_higea`, buscar si existe `mg_stg_l10n_ve_17.0` como rama y proponerla como base. Con la convencion actual de migracion el origen va abreviado, asi que hay que expandirlo: `stg_` → `staging_`, `rls_` → `release_` (ej. `stg_mg_19.0_add-ta_90226_currency_migration` → base `staging_mg_19.0`). Si no se puede inferir con confianza, preguntar.
 
 3. **Titulo del PR** — *derivable*. Reusar la primera linea del commit (`[TAG] módulo(s): descripción corta`) via `git log -1 --format=%s`, salvo que el usuario pida uno distinto.
 

@@ -26,7 +26,9 @@ Es el primer paso del flujo completo **Rama -> Commit -> PR**. Ver la skill `git
 
    **Nomenclatura de ramas de mantenimiento — abreviar siempre a `maint-`:** aunque la rama base real en el remoto se llame `maintenance-17.0` (o `maintenance-19.0`, etc.), el `origen` de cualquier rama nueva creada a partir de ella **se abrevia** a `maint-17.0` / `maint-l10nve-17.0` (nunca se escribe "maintenance-17.0" completo en el nombre de la rama nueva). Esto coincide con el patron dominante en el historial real (decenas de ramas `maint-17.0_fix-ti_*`, `maint-l10nve_17.0.1_*`, etc., contra un puñado de excepciones antiguas con "maintenance-" completo que no se deben repetir). Ejemplo correcto: partiendo de `origin/maintenance-17.0`, la rama nueva es `maint-17.0_fix-ta_78845_algo`, no `maintenance-17.0_fix-ta_78845_algo`.
 
-   **Caso especial — proyectos en migracion de version (ej. casaroda/inversiones2050 migrando a 17.0):** en estos proyectos la rama de staging generica (`stg`/`staging`) fue **sustituida** por una rama de migracion dedicada con prefijo `mg_stg_<algo>` (ej. `mg_stg_l10nve_17.0`, `mg_stg_17.0`). Esta no es "otro ejemplo mas" de origen — es un **reemplazo obligatorio** de `stg`/`staging` para ese proyecto mientras dure la migracion: cualquier rama nueva del repo principal de ese cliente debe partir de la `mg_stg_*` correspondiente, nunca de `staging` directamente. Ver el paso de verificacion en "Flujo de trabajo" para como detectar si un proyecto esta en este caso.
+   **Caso especial — proyectos en migracion de version (ej. textura migrando a 19.0):** en estos proyectos las ramas genericas de staging y de release se **sustituyen** por dos ramas de migracion dedicadas, con esta estructura: `staging_mg_<version_destino>` y `release_mg_<version_destino>` (ej. `staging_mg_19.0`, `release_mg_19.0`). Esto no es "otro ejemplo mas" de origen — es un **reemplazo obligatorio** mientras dure la migracion: `staging_mg_*` hace de `staging` y `release_mg_*` hace de `release`; cualquier rama nueva del repo principal de ese cliente debe partir de la `*_mg_*` correspondiente, nunca de `staging`/`release` directamente. Ver el paso de verificacion en "Flujo de trabajo" para como detectar si un proyecto esta en este caso.
+   **El `origen` de la rama de trabajo se abrevia igual que siempre (`staging` → `stg`, `release` → `rls`):** `staging_mg_19.0` se escribe `stg_mg_19.0` y `release_mg_19.0` se escribe `rls_mg_19.0` (ej. `stg_mg_19.0_add-ta_90226_currency_migration`). Es obligatorio por la misma razon que en el resto del estandar: los rulesets de GitHub protegen `staging*` y `release*` (PR obligatorio, aprobacion y checks), asi que una rama de trabajo cuyo nombre empiece con `staging_`/`release_` queda sujeta a esas reglas y el push directo se rechaza. Las propias `staging_mg_*`/`release_mg_*` son ramas de linea: las crea una persona, y los patrones `staging*`/`release*` las protegen solas.
+   *(Convencion anterior, solo para migraciones ya en curso — ej. casaroda/inversiones2050 a 17.0: una unica rama `mg_stg_<algo>` que sustituia a `stg`/`staging`. Esas ramas existentes se respetan hasta cerrar su migracion; los proyectos nuevos usan la estructura de arriba.)*
 
    **Caso submodulos (`odoo-venezuela`/`integra-addons`/`third-party-addons`):** el origen por defecto es **siempre** el hash exacto que el submodulo tiene desplegado/checkout en el entorno del cliente en el que se esta trabajando (`<hash-corto>`), nunca una rama de mantenimiento con nombre propio. Solo se parte de una rama de mantenimiento (`maint-17.0`, `maint-l10nve-17.0`, `l10nve_17.0`, etc. — ver regla de abreviacion arriba) cuando el usuario lo pide explicitamente en ese momento — nunca por defecto ni por inferencia.
 
@@ -42,7 +44,8 @@ Es el primer paso del flujo completo **Rama -> Commit -> PR**. Ver la skill `git
 - `2cd70432_fix-ti_14172_tax_config_views`
 - `maint-17.0_fix-ti_13694_foreign_residual_inconsistency`
 - `0fc98da1_upd-ta_75512_submodules_upd`
-- `mg_stg_l10nve_17.0_add-ta_14363_custom_stock_higea`
+- `stg_mg_19.0_add-ta_90226_currency_migration` (convencion actual de migracion)
+- `mg_stg_l10nve_17.0_add-ta_14363_custom_stock_higea` (convencion anterior, migracion ya en curso)
 - `stg_hotfix_pos_discount_supervisor_key` (hotfix sin ticket en un repo de cliente, partiendo de `staging`)
 
 **El prefijo de origen es obligatorio siempre, incluso en el repo principal de un cliente** (no solo en submodulos). Un hotfix sin ticket que parte de `staging` en un repo como `higea` debe llamarse `stg_hotfix_<nombre>`, nunca solo `hotfix_<nombre>` (ese patron antiguo, ej. `hotfix_higea_pos_sale_order_merge`, quedo superado — no repetirlo en ramas nuevas).
@@ -70,16 +73,16 @@ Es el primer paso del flujo completo **Rama -> Commit -> PR**. Ver la skill `git
    ```
    Si no existe localmente pero si en remoto, hacer `git fetch origin <rama_base>` antes de partir de ella.
 
-   **Antes de asumir `stg`/`staging` como origen en el repo principal de un cliente**: verificar si el proyecto esta en migracion de version, buscando una rama dedicada con prefijo `mg_stg_`:
+   **Antes de asumir `stg`/`staging` como origen en el repo principal de un cliente**: verificar si el proyecto esta en migracion de version, buscando las ramas de migracion `staging_mg_*`/`release_mg_*` (o `mg_stg_*`, convencion anterior de las migraciones ya en curso):
    ```bash
-   git branch -r | grep -i mg_stg
+   git branch -r | grep -iE '(staging_mg_|release_mg_|mg_stg_)'
    ```
-   Si aparece una que coincide con el proyecto/version en curso (ej. `mg_stg_l10nve_17.0`), esa es la rama base real — usarla en lugar de `stg`/`staging` (ver "Componentes" → "origen", caso especial de migracion). Si no aparece ninguna, `stg`/`staging` sigue siendo el origen correcto.
+   Si aparece una que coincide con el proyecto/version en curso (ej. `staging_mg_19.0`, o `mg_stg_l10nve_17.0` en la convencion anterior), esa es la rama base real — usarla en lugar de `stg`/`staging` (ver "Componentes" → "origen", caso especial de migracion). Si no aparece ninguna, `stg`/`staging` sigue siendo el origen correcto.
 
-   **Caso submodulos (`odoo-venezuela`/`integra-addons`/`third-party-addons`) en un proyecto con migracion en curso**: estos repos son compartidos entre clientes, por lo que no tienen su propia rama `mg_stg_` — no asumir `maintenance-17.0` (u otra rama generica) como origen sin antes verificar si existe una rama de integracion especifica del cliente. Procedimiento:
-   1. Obtener el hash exacto que el repo principal referencia para el submodulo en su rama `mg_stg_*`:
+   **Caso submodulos (`odoo-venezuela`/`integra-addons`/`third-party-addons`) en un proyecto con migracion en curso**: estos repos son compartidos entre clientes, por lo que no tienen su propia rama de migracion (`staging_mg_*`/`release_mg_*`) — no asumir `maintenance-17.0` (u otra rama generica) como origen sin antes verificar si existe una rama de integracion especifica del cliente. Procedimiento:
+   1. Obtener el hash exacto que el repo principal referencia para el submodulo en su rama de migracion (`staging_mg_*`, o `mg_stg_*` en la convencion anterior):
       ```bash
-      git ls-tree origin/<rama_mg_stg_del_padre> -- <submodulo>
+      git ls-tree origin/<rama_mg_del_padre> -- <submodulo>
       ```
    2. Buscar, entre las ramas candidatas del submodulo (`git branch -r | grep -i <cliente>` o similar), cual es ancestro real de ese hash:
       ```bash
