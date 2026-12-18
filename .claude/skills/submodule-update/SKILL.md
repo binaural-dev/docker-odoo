@@ -135,7 +135,7 @@ git branch -r --contains $(git rev-parse HEAD)
   <hash_corto_del_puntero_previo_al_pull>_<sufijo_de_la_rama_del_Paso_6_sin_el_origen>
   ```
 
-  Ejemplo: si el puntero previo era `4441f37b...` y la rama del Paso 6 sera `mg_stg_l10nve_17.0_upd-ti_14651_submodules_upd`, el nombre queda `4441f37b_upd-ti_14651_submodules_upd`.
+  Ejemplo: si el puntero previo era `4441f37b...` y la rama del Paso 6 sera `stg_mg_19.0_upd-ti_14651_submodules_upd`, el nombre queda `4441f37b_upd-ti_14651_submodules_upd`.
 
   ```bash
   git push origin HEAD:refs/heads/<nombre_de_rama>
@@ -152,13 +152,13 @@ git branch -r --contains $(git rev-parse HEAD)
 
 Volver a la raiz del proyecto (`cd <proyecto>`) y aplicar `branch-create` tal cual:
 
-- **origen**: la rama de staging real del proyecto (respetar el caso especial `mg_stg_*` si el proyecto esta en migracion de version, exactamente como ya lo detecta `branch-create` — `git branch -r | grep -i mg_stg`).
+- **origen**: la rama de staging real del proyecto (respetar el caso especial `staging_mg_*`/`release_mg_*` (origen abreviado en el nombre: `stg_mg_<version>`/`rls_mg_<version>`) si el proyecto esta en migracion de version, exactamente como ya lo detecta `branch-create` — `git branch -r | grep -iE '(staging_mg_|release_mg_|mg_stg_)'`).
 - **tipo**: `upd`.
 - **tipo_asignacion**: `ta` o `ti`, segun lo que se haya confirmado en "Informacion necesaria" (Tarea o Ticket) — no asumir `ta` por default.
 - **id**: numero de la Tarea o Ticket correspondiente.
 - **nombre**: `submodules_upd`.
 
-Nombre final, reproduciendo el patron real ya visto en el historial para el caso Tarea (`mg_stg_l10n_ve_17.0_upd-ta_75512_submodules_upd`, `mg_stg_l10nve_17.0_upd-ta_78242_submodules_upd`) — mismo patron con `ti` cuando la actualizacion resuelve un Ticket puntual:
+Nombre final, reproduciendo el patron real ya visto en el historial para el caso Tarea, con la convencion anterior de migracion (`mg_stg_l10n_ve_17.0_upd-ta_75512_submodules_upd`, `mg_stg_l10nve_17.0_upd-ta_78242_submodules_upd`) — mismo patron con `ti` cuando la actualizacion resuelve un Ticket puntual:
 ```
 <origen>_upd-<tipo_asignacion>_<id>_submodules_upd
 ```
@@ -229,7 +229,7 @@ Esta skill no lo ejecuta ni lo pide como parte del flujo — sigue directo del P
 
 Seguir el flujo normal de `pr-create`/`git-flow`:
 - Preguntar por separado si se hace push de la rama del Paso 6, y si se abre PR — nunca asumir aprobacion de un paso anterior.
-- El PR va hacia la rama base usada como origen en el Paso 6 (la misma `staging`/`mg_stg_*` de donde partio).
+- El PR va hacia la rama base usada como origen en el Paso 6 (la misma `staging`/`staging_mg_*` de donde partio).
 
 ## Puntos de control (siempre pedir confirmacion explicita antes de)
 

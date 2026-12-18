@@ -167,11 +167,29 @@ Estos 4 elementos (6-9) se redactan como **prosa natural** siguiendo ese orden l
 5. Redactar el mensaje completo siguiendo el patron real de la seccion 3 (no la plantilla literal).
 6. Mostrar el mensaje propuesto al usuario para su aprobacion antes de commitear.
 7. Si el usuario aprueba y pidio explicitamente crear el commit, seguir el flujo estandar de git (stage de archivos especificos — incluyendo el/los `__manifest__.py` ajustados en el paso 2 —, `git commit` con el mensaje via HEREDOC, `git status` de verificacion) — nunca commitear sin peticion explicita.
-8. **Siempre, inmediatamente despues del commit**: correr `pre-commit` sobre los archivos del commit, para detectar en local cualquier problema que el check de `pre-commit` en el PR marcaria de todas formas — evita tener que esperar al resultado del CI para enterarse.
-   ```bash
-   pre-commit run --files $(git diff-tree --no-commit-id --name-only -r HEAD)
-   ```
-   No importa si `pre-commit` esta instalado como git hook local o no (`.git/hooks/pre-commit` puede no existir) — el comando anterior lo ejecuta igual de forma manual sobre los archivos del commit recien creado.
+8. **Siempre, inmediatamente despues del commit**: correr el `pre-commit` de Binaural con `scripts/precommit` de `docker-odoo`, para detectar en local cualquier problema que el check de `pre-commit` en el PR marcaria de todas formas — evita tener que esperar al resultado del CI para enterarse.
+
+   **No usar `pre-commit run` a secas desde el repo del proyecto.** El `.pre-commit-config.yaml` que trae cada repo de cliente solo tiene el hook de `.po`; el CI en cambio descarga la config de `binaural-dev/precommit-config-files` (rama segun la version de Odoo) y corre ademas `pylint_odoo` dos veces (`.pylintrc` solo avisa, `.pylintrc-mandatory` bloquea). Ya paso (2026-10-26, monfarmacia PR 17): el `pre-commit` local paso limpio y el CI fallo por `W0104 pointless-statement` en un test. `scripts/precommit` usa la misma config y rama que el CI, y la clona/actualiza solo en `docker-odoo/.ignore/` (ignorado por git; no toca el repo del proyecto).
+
+   1. **Instancia**: pasarla siempre explicita (sin ella el script pregunta de forma interactiva). Es la instancia de `docker-odoo/instances.json` cuyos `addons` incluyen el repo, y su `odoo_version` define la rama de config:
+      ```bash
+      cd ~/binaural/docker-odoo && python3 -c "import json;d=json.load(open('instances.json'));print([k for k,v in d['instances'].items() if any('custom/<repo>' in a for a in v.get('overwrite_odoo_config',{}).get('addons',[]))])"
+      ```
+      Si hay mas de una candidata, elegir la de la version de Odoo del proyecto; si no es evidente, preguntar.
+   2. **Modulos**: los modulos Odoo (carpeta con `__manifest__.py` en su raiz) tocados por el commit, separados por coma:
+      ```bash
+      for m in $(git diff-tree --no-commit-id --name-only -r HEAD | cut -d/ -f1 | sort -u); do [ -f "$m/__manifest__.py" ] && echo "$m"; done
+      ```
+   3. **Correr**:
+      ```bash
+      cd ~/binaural/docker-odoo && scripts/precommit <instancia> -m <modulo1>,<modulo2>
+      ```
+   Notas:
+   - El script corre sobre **todos los archivos del modulo**, no solo los del commit (el CI usa solo los modificados en el PR). Si falla por un archivo que el commit no toco, es un hallazgo previo: reportarlo como tal, no como culpa del commit.
+   - Los archivos fuera de un modulo (ej. `openspec/`, raiz del repo) no los cubre el script; los hooks de `pre-commit` de Binaural solo revisan `.po` y Python de modulos, asi que no hay nada que correr para ellos.
+   - Si el commit no toca ningun modulo Odoo, no hay nada que correr; decirlo y seguir.
+   - Si `scripts/precommit` no puede correr (sin red, sin acceso a `precommit-config-files`), avisar al usuario en vez de sustituirlo por `pre-commit run` del repo: seria un falso "todo pasa".
+   Resultado del `scripts/precommit`:
    - **Todos los hooks pasan o se saltan** (por no aplicar a esos archivos): continuar normalmente hacia el paso de PR.
    - **Algun hook falla** — ya sea porque modifico archivos automaticamente (formateo/autofix) o porque marco un error sin poder corregirlo solo: **nunca corregir ni commitear automaticamente**, en ningun caso. Reportar al usuario: que hook fallo, la salida/mensaje exacto de `pre-commit`, y (si aplica) el diff que el hook ya dejo en el working tree (`git diff`) junto con cual seria la correccion pertinente para ese caso puntual. Detenerse ahi y esperar que el usuario decida — el o ella decide si se aplica la correccion, la hace de otra forma, o continua sin ella. No avanzar al paso de PR hasta que el usuario lo indique explicitamente.
 
