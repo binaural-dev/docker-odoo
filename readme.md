@@ -88,6 +88,8 @@ Las bases de datos gestionadas (`create_container: true`) **no publican su puert
 
 Si necesitas conectarte a la base de datos desde el host (por ejemplo con un cliente de escritorio), agrega `"expose_host_port": true` para que se publique `port` en `docker-compose.generated.yml`. Para uso normal (`./odoo psql`, `./odoo bash`, backups, restores, pgAdmin) no hace falta: todos corren dentro de los contenedores y usan la red interna.
 
+**pgvector (opt-in).** Agrega `"pgvector": true` a un grupo de `databases` para que la imagen de ese servicio instale el paquete `postgresql-<versión>-pgvector` y active la extensión `vector` en `template1` (y en la BD de arranque); así toda base creada después ya la tiene. Vale `false` por defecto: actívalo solo en los grupos con módulos que lo necesiten (por ejemplo, IA de Odoo 19/20). Tras cambiarlo hay que reconstruir la imagen de BD (`./odoo build`). Los volúmenes ya inicializados no cambian, porque los scripts de `docker-entrypoint-initdb.d` solo corren con un volumen nuevo: en un volumen existente, tras reconstruir la imagen con el flag activo, ejecuta `CREATE EXTENSION vector;` a mano en cada base que la necesite. **Aviso:** antes todas las imágenes de BD traían pgvector; si algún grupo lo usa, agrega la clave antes del próximo build o la imagen se reconstruirá sin el paquete.
+
 #### `user`/`password` vs `bootstrap_user`/`bootstrap_password`
 
 Cada base de datos gestionada tiene dos identidades de Postgres:
